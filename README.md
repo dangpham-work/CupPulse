@@ -52,6 +52,7 @@ docker compose up --build
 - Web: <http://localhost:3000>
 - API: <http://localhost:4000/api/v1/products>
 - Health check: <http://localhost:4000/health>
+- Tài liệu API (Swagger UI, gọi thử được): <http://localhost:4000/docs> · file OpenAPI: `/docs-json`
 
 Container API tự chạy `prisma migrate deploy` rồi seed dữ liệu mẫu (13 sản phẩm, 4 danh mục). Xóa dữ liệu: `docker compose down -v`.
 
@@ -117,6 +118,8 @@ Lint + Test + Build → Docker image (:<commit sha>, :vX.Y.Z) → GHCR → Deplo
 | GET | `/health` | Trạng thái API và DB | NFR-14 |
 
 Lỗi trả về dạng `{ "statusCode", "code", "message", "details"? }` (SRS mục 1.3).
+
+Danh sách đầy đủ mọi endpoint (kể cả Sprint 2: auth, orders, payments, staff) xem ở **Swagger UI `/docs`**, sinh tự động từ controller và DTO. Route cần đăng nhập: gọi `POST /api/v1/auth/login`, sao chép `accessToken`, bấm **Authorize**. Đường dẫn gốc `/` của API không có route nên trả 404 là bình thường.
 
 ## Quy trình làm việc
 
