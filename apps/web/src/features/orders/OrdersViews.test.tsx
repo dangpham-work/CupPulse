@@ -76,6 +76,24 @@ describe('OrderDetailView (FR-07)', () => {
     expect(await screen.findByText('Không tìm thấy đơn hàng.')).toBeInTheDocument();
   });
 
+  it('đang chờ cổng thanh toán: báo đang xử lý, không có nút trả tiền lần nữa', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => json(order({ status: 'PENDING_PAYMENT', payment: null, paymentState: 'PROCESSING' }))));
+    mount(<OrderDetailView id={ID} pollMs={50} />);
+
+    expect(await screen.findByText(/Đang xử lý thanh toán/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Thanh toán ngay' })).not.toBeInTheDocument();
+  });
+
+  it('đơn hủy có tiền về muộn: tiếp tục cập nhật tới khi hiện đã hoàn tiền (BR-19)', async () => {
+    const cancelled = { status: 'CANCELLED', payment: null };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockImplementationOnce(() => json(order({ ...cancelled, paymentState: 'PROCESSING' })))
+      .mockImplementation(() => json(order({ ...cancelled, paymentState: 'REFUNDED' }))));
+    mount(<OrderDetailView id={ID} pollMs={20} />);
+
+    expect(await screen.findByText(/đã được hoàn lại/)).toBeInTheDocument();
+  });
+
   it('đơn chờ thanh toán có nút thanh toán tiếp', async () => {
     vi.stubGlobal('fetch', vi.fn(() => json(order({ status: 'PENDING_PAYMENT', payment: null }))));
     mount(<OrderDetailView id={ID} pollMs={50} />);

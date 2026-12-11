@@ -209,4 +209,62 @@ describe('CheckoutView (FR-04, FR-05, FR-06)', () => {
     expect(await screen.findByRole('button', { name: 'Thanh toán' })).toBeInTheDocument();
     expect(screen.getByText(/BL-261114-0001/)).toBeInTheDocument();
   });
+
+  it('409 PAYMENT_IN_PROGRESS: chờ giao dịch trước xong, không gửi thanh toán mới, rồi sang trang đơn (BR-10)', async () => {
+    seed(true, false);
+    let n = 0;
+    const calls = route({
+      [`GET /orders/${ORDER_ID}`]: () => {
+        n += 1;
+        if (n === 1) return json(order());
+        return n < 4 ? json(order({ paymentState: 'PROCESSING' })) : json(order({ status: 'PAID', paymentState: null }));
+      },
+      'POST /payments': () => json({ statusCode: 409, code: 'PAYMENT_IN_PROGRESS', message: 'x' }, 409),
+    });
+    const user = userEvent.setup();
+    renderCheckout({ orderId: ORDER_ID });
+    await screen.findByRole('button', { name: 'Thanh toán' });
+    await fillCard(user);
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/orders/${ORDER_ID}`));
+    expect(calls.filter((c) => c.url === '/payments')).toHaveLength(1);
+  });
+
+  it('mở lại trang khi giao dịch trước còn chờ: khóa nút, nếu thất bại thì cho thử lại', async () => {
+    seed(true, false);
+    let failed = false;
+    route({ [`GET /orders/${ORDER_ID}`]: () => json(order({ paymentState: failed ? null : 'PROCESSING' })) });
+    renderCheckout({ orderId: ORDER_ID });
+
+    expect(await screen.findByRole('button', { name: 'Đang xử lý…' })).toBeDisabled();
+    failed = true;
+    expect(await screen.findByRole('alert')).toHaveTextContent(/không thành công/);
+    expect(screen.getByRole('button', { name: 'Thanh toán' })).toBeEnabled();
+  });
+
+  it('hết giờ giữ món khi đang chờ kết quả: vẫn chờ, không báo hết hạn', async () => {
+    seed(true, false);
+    const soon = new Date(Date.now() + 200).toISOString();
+    route({ [`GET /orders/${ORDER_ID}`]: () => json(order({ paymentState: 'PROCESSING', expiresAt: soon })) });
+    renderCheckout({ orderId: ORDER_ID });
+    await screen.findByRole('button', { name: 'Đang xử lý…' });
+
+    await new Promise((r) => setTimeout(r, 1200)); // đồng hồ đếm mỗi giây
+    expect(screen.queryByText(/hết hạn giữ món/)).not.toBeInTheDocument();
+  });
+
+  it('đơn đã hủy nhưng tiền đã hoàn: báo rõ đã hoàn tiền (BR-19)', async () => {
+    seed(true, false);
+    const message = 'Đơn đã bị hủy trước khi thanh toán xong. Tiền đã được hoàn lại.';
+    route({
+      [`GET /orders/${ORDER_ID}`]: () => json(order()),
+      'POST /payments': () => json({ statusCode: 409, code: 'ORDER_NOT_PAYABLE', message, details: { refunded: true } }, 409),
+    });
+    const user = userEvent.setup();
+    renderCheckout({ orderId: ORDER_ID });
+    await screen.findByRole('button', { name: 'Thanh toán' });
+    await fillCard(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  });
 });

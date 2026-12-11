@@ -22,7 +22,7 @@ export function OrderDetailView({ id, pollMs = 3000 }: { id: string; pollMs?: nu
     queryKey: ['order', id],
     enabled: auth.ready && !!auth.user,
     queryFn: async () => (await auth.request<OrderView>(`/orders/${id}`)).data,
-    refetchInterval: (q) => (isFinal(q.state.data?.status) ? false : pollMs),
+    refetchInterval: (q) => (isFinal(q.state.data?.status) && q.state.data?.paymentState !== 'PROCESSING' ? false : pollMs),
   });
 
   if (!auth.ready || isPending) {
@@ -43,7 +43,15 @@ export function OrderDetailView({ id, pollMs = 3000 }: { id: string; pollMs?: nu
         <p data-testid="order-status" className="mt-2 inline-block rounded-full bg-tint px-3 py-1 text-sm font-semibold text-brand">
           {STATUS_LABEL[data.status]}
         </p>
-        {data.status === 'PENDING_PAYMENT' && (
+        {data.paymentState === 'PROCESSING' && (
+          <p role="status" className="mt-4 rounded-[10px] bg-tint px-3.5 py-2.5 text-sm font-medium text-brand">Đang xử lý thanh toán…</p>
+        )}
+        {data.paymentState === 'REFUNDED' && (
+          <p role="status" className="mt-4 rounded-[10px] bg-tint px-3.5 py-2.5 text-sm font-medium text-brand">
+            Đơn đã hủy trước khi thanh toán xong. Tiền của bạn đã được hoàn lại.
+          </p>
+        )}
+        {data.status === 'PENDING_PAYMENT' && data.paymentState !== 'PROCESSING' && (
           <div className="mt-4">
             <Link href={`/checkout?orderId=${data.id}`} className="inline-flex min-h-11 items-center rounded-[10px] bg-brand px-6 text-sm font-semibold text-white">
               Thanh toán ngay
