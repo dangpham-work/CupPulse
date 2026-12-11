@@ -103,6 +103,7 @@ Nên đặt Secrets trong *Environment secrets* của `production`. Thiếu cấ
 | `JWT_EXPIRES_IN` | Render | `3600` (giây) | ADR-006 |
 | `CORS_ORIGIN` | Render | URL web Vercel, nhiều origin ngăn cách bằng dấu phẩy | Không dùng `*` |
 | `PAYMENT_TIMEOUT_MS` | Render | `10000` | Quá thời gian này trả 202 PENDING (AC-05.7) |
+| `TRUST_PROXY_HOPS` | Render | số proxy đứng trước API, **phải đo** | Để `0` thì mọi khách bị tính chung IP của proxy: cả quán chỉ đăng nhập được 5 lần/phút. Để lớn hơn thực tế thì kẻ tấn công giả được IP. Cách đo: đăng nhập sai 6 lần từ 4G để bị 429, rồi thử từ Wi-Fi; nếu Wi-Fi cũng bị 429 thì tăng thêm 1 |
 | `SEED_ON_START` | Render | `true` **chỉ lần đầu**, sau đó `false` | Seed đặt lại tồn kho về giá trị mẫu mỗi lần chạy, nên tắt sau khi có dữ liệu thật |
 | `SEED_DEMO_PASSWORD` | Render (secret) | mật khẩu demo riêng | Dùng cho 3 tài khoản demo |
 | `LOG_LEVEL` | Render | `info` | |

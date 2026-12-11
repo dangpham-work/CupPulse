@@ -249,6 +249,7 @@ Mọi người dùng, kể cả chưa đăng nhập, xem được danh sách s�
 | AC-10.3 | Endpoint cần đăng nhập trả **401** khi token thiếu, sai chữ ký hoặc hết hạn (60 phút). |
 | AC-10.4 | Đăng xuất thì xóa token phía client và chuyển về menu. Các request sau đó không còn gửi token. |
 | AC-10.5 | Token hết hạn giữa chừng thì giao diện chuyển tới đăng nhập kèm `returnUrl` và **không mất giỏ hàng**. |
+| AC-10.6 | Quá giới hạn số lần thử (NFR-08) thì trả **429 `TOO_MANY_ATTEMPTS`** kèm header `Retry-After`, kể cả khi mật khẩu đúng. Email không tồn tại cũng bị đếm như thường. Giao diện nói rõ phải chờ bao lâu. |
 
 #### FR-11 – Phân quyền theo vai trò · **Must**
 
@@ -266,15 +267,16 @@ Mọi người dùng, kể cả chưa đăng nhập, xem được danh sách s�
 | AC-12.1 | `GET /staff/orders?status=PAID,PREPARING,READY` trả các đơn theo trạng thái, **cũ nhất trước**. Không trả đơn `PENDING_PAYMENT`. |
 | AC-12.2 | Màn hình nhân viên hiện đơn theo 3 cột *Đã thanh toán – Đang pha – Sẵn sàng*, mỗi đơn có số gọi món, món, size, topping và ghi chú. Đơn mới xuất hiện trong **≤ 5 giây**. |
 | AC-12.3 | `PATCH /staff/orders/:id/status { status }` chỉ chấp nhận chuyển trạng thái đúng BR-12. Sai luồng (ví dụ `PAID → READY`) thì trả **409 `INVALID_TRANSITION`**. |
-| AC-12.4 | Mỗi lần chuyển trạng thái đều ghi lịch sử gồm trạng thái cũ, trạng thái mới, người thực hiện và thời điểm. |
+| AC-12.4 | Mỗi lần chuyển trạng thái đều ghi lịch sử gồm trạng thái cũ, trạng thái mới, người thực hiện và thời điểm. Thao tác của hệ thống (thanh toán, hết hạn) để trống người thực hiện. API không trả người thực hiện cho khách. |
 
 #### FR-13 – Hủy đơn chưa thanh toán và tự hủy đơn quá hạn · **Should**
 
 | AC | Tiêu chí chấp nhận |
 |---|---|
 | AC-13.1 | `POST /orders/:id/cancel` của chủ đơn khi đơn đang `PENDING_PAYMENT` thì đơn chuyển `CANCELLED` và **tồn kho được hoàn lại trong cùng transaction**. |
-| AC-13.2 | Hủy đơn ở trạng thái khác `PENDING_PAYMENT` thì trả **409 `ORDER_NOT_CANCELLABLE`**. |
+| AC-13.2 | Hủy đơn ở trạng thái khác `PENDING_PAYMENT` thì trả **409 `ORDER_NOT_CANCELLABLE`**. Đơn đang chờ kết quả thanh toán thì trả **409 `PAYMENT_IN_PROGRESS`**. |
 | AC-13.3 | Tác vụ định kỳ chạy **mỗi phút**, hủy đơn `PENDING_PAYMENT` đã quá `expiresAt` và hoàn lại tồn kho. Đơn quá hạn không quá 1 phút sau `expiresAt` là đã bị hủy. Ngoại lệ: đơn còn giao dịch đang chờ (BR-08). |
+| AC-13.4 | Đơn hủy lưu lý do `CUSTOMER`, `EXPIRED` hoặc `PAYMENT_FAILED` và hiện cho khách. |
 
 #### FR-14 – Áp dụng mã khuyến mãi · **Should**
 
@@ -351,7 +353,7 @@ Mọi người dùng, kể cả chưa đăng nhập, xem được danh sách s�
 | NFR-05 | Bảo mật | Validate dữ liệu | Must | **Mọi** body và query đều được validate ở backend theo whitelist; trường lạ bị từ chối. Dữ liệu sai trả **400**, không bao giờ trả 500. Frontend validate cùng quy tắc trước khi gửi. | Integration test với dữ liệu sai |
 | NFR-06 | Bảo mật | Quản lý secret | Must | Không có secret trong repo hay lịch sử git; chỉ có `.env.example`. Secret production nằm trong GitHub Secrets hoặc biến môi trường của nền tảng. Bước quét secret trong CI **không phát hiện lỗi**. Log CI không in secret. | Quét secret (gitleaks) trong CI |
 | NFR-07 | Bảo mật | Mã hóa đường truyền | Must | Frontend và API production **chỉ chạy HTTPS**; truy cập HTTP được chuyển hướng sang HTTPS. Database production **không có địa chỉ public** (hoặc chỉ cho phép kết nối TLS từ API). | Kiểm tra URL, cấu hình nền tảng |
-| NFR-08 | Bảo mật | Chống dò mật khẩu và lạm dụng | Should | `POST /auth/login` giới hạn **5 lần/phút/IP**, quá thì trả **429**. Mọi API giới hạn chung **100 request/phút/IP**. Có header bảo mật (Helmet). CORS chỉ cho domain frontend. | Integration test |
+| NFR-08 | Bảo mật | Chống dò mật khẩu và lạm dụng | Should | `POST /auth/login` giới hạn **5 lần/phút/IP**, quá thì trả **429**. Mỗi tài khoản tối đa **10 lần sai liên tiếp trong 15 phút**, tính trên mọi IP. Mọi API giới hạn chung **100 request/phút/IP**. Có header bảo mật (Helmet). CORS chỉ cho domain frontend. | Integration test |
 | NFR-09 | Khả dụng | Mobile-first | Must | Mọi màn hình dùng tốt ở chiều rộng **360–430 px** không cuộn ngang. Vùng chạm ≥ **44×44 px**. Từ menu tới thanh toán xong một ly ≤ **8 lần chạm**. | Playwright viewport mobile + kiểm thử thủ công |
 | NFR-10 | Khả dụng | Truy cập (accessibility) | Should | Lighthouse Accessibility ≥ **90**. Mọi ô nhập có nhãn. Độ tương phản chữ ≥ **4,5:1**. Dùng được bằng bàn phím. | Lighthouse, axe |
 | NFR-11 | Khả dụng | PWA | Must | Có `manifest` (tên, icon 192/512, `display: standalone`) và service worker. Trình duyệt cho phép **"Cài đặt ứng dụng"**. Khi mất mạng có trang offline thông báo thay vì trang lỗi của trình duyệt. | Lighthouse PWA / DevTools Application |

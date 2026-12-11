@@ -124,7 +124,7 @@ apps/api/
 | `HttpExceptionFilter` | Mọi lỗi trả `{ statusCode, code, message, details, requestId }`; 5xx không lộ stack trace (NFR-19) |
 | `ValidationPipe` | `whitelist`, `forbidNonWhitelisted`, `transform` (NFR-05) |
 | `JwtAuthGuard`, `RolesGuard` | Kiểm tra JWT, vai trò `CUSTOMER`/`STAFF`/`MANAGER` (FR-11) |
-| `ThrottlerGuard` | 5 lần/phút cho `/auth/login`, 100 request/phút/IP chung (NFR-08) |
+| `LoginThrottle` | `/auth/login`: 5 lần/phút/IP và 10 lần sai/15 phút/tài khoản (NFR-08). Giới hạn chung 100 request/phút/IP **chưa làm** |
 | `RequestIdInterceptor` | Nhận hoặc sinh `x-request-id`, gắn vào log và response |
 | Helmet, CORS | CORS chỉ cho `CORS_ORIGIN` (domain Vercel) |
 

@@ -25,7 +25,7 @@
 | FR-10 ✅ | US-04 · UC-05 · PB-12 | Activity-01, Sequence-01 (JwtAuthGuard), C4-03 AuthModule, ADR-006 | `POST /auth/login`, `jwt-auth.guard.ts`, `token.service.ts`; `auth/AuthProvider.tsx` | UNIT-T13 (`token.service.spec.ts`), API-T04, API-T05 |
 | FR-11 ✅ | Mọi use-case · PB-12 | Class-01 (Role) | `roles.guard.ts`, `@Roles()` (`/staff/*`) | UNIT-T14 (`roles.guard.spec.ts`), API-T06 |
 | FR-12 ✅ | US-10 · UC-10 · PB-16 | Activity-01, State-01, Class-01 (OrderStatusHistory), ADR-007 | `GET /staff/orders`, `PATCH /staff/orders/:id/status` → `staff.controller.ts`, `orders.service.ts#advance`; `staff/StaffBoard.tsx` | API-T06, UI-T07 (`StaffBoard.test.tsx`) |
-| FR-13 | US-12 · UC-12, UC-15 | Activity-01, State-01 | `POST /orders/:id/cancel`, tác vụ định kỳ | INT-T07 |
+| FR-13 ✅ | US-12 · UC-12, UC-15 · PB-23 | Activity-01, State-01 | `POST /orders/:id/cancel`, `orders.service.ts#cancel`, `#expireOverdue`; `orders/OrderDetailView.tsx` | INT-T19, INT-T20, INT-T22 (`order-lifecycle.int-spec.ts`) |
 | FR-14 | US-08 · UC-08 | Sequence-01 (PricingService), Class-01 (Promotion) | `POST /promotions/validate`, `POST /orders` | UNIT-T05 |
 | FR-15 | US-09 · UC-09 | Sequence-01 (khối ghi nhận thanh toán), Class-01 (LoyaltyTransaction) | `GET /me/loyalty` | INT-T03, UNIT-T06 |
 | FR-16 | US-11 · UC-11 | Class-01 (Product) | `POST/PATCH /manager/products` | API-T09 |

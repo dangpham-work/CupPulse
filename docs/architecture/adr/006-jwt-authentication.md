@@ -29,3 +29,10 @@
 - (+) Đơn giản, không phụ thuộc cookie, hợp CORS khác domain.
 - (−) Token trong `localStorage` có thể bị đánh cắp nếu có lỗ XSS. Giảm thiểu: React tự escape, không dùng `dangerouslySetInnerHTML`, có Content-Security-Policy, token sống ngắn (60 phút).
 - (−) Không thu hồi token trước hạn được: đăng xuất chỉ xóa phía client.
+
+## Cập nhật 2026-12-11: giới hạn đăng nhập
+
+- Hiện thực bằng `LoginThrottle` tự viết (khoảng 40 dòng), không dùng `@nestjs/throttler`: cần đếm theo **cả IP và tài khoản**, và xóa bộ đếm khi đăng nhập đúng. [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) khuyên gắn bộ đếm vào tài khoản vì kẻ tấn công đổi được IP.
+- Khóa tài khoản chỉ kéo dài 15 phút, để không ai khóa vĩnh viễn được tài khoản người khác.
+- Bộ đếm nằm trong RAM: mất khi API khởi động lại và không dùng chung giữa nhiều instance. Đủ cho một instance trên Render.
+- Giới hạn chung 100 request/phút/IP chưa làm: khách trong quán dùng chung Wi-Fi, mỗi màn theo dõi đơn đã gọi 20 request/phút (ADR-007), nên 5 khách là chạm ngưỡng.
