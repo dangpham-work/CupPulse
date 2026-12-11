@@ -29,22 +29,32 @@ Developer ── push main / tag v* ──▶ GitHub Actions (cd.yml)
                                       ├── POST deploy hook (imgURL=ghcr.io/…:<sha>) ──▶ Render Web Service (API)
                                       │                                                   │  entrypoint: prisma migrate deploy
                                       │                                                   │  → node dist/main.js
-                                      │                                                   └─ nội bộ ─▶ Render PostgreSQL (external access: TẮT)
+                                      │                                                   └─ TLS ─▶ Supabase PostgreSQL (giới hạn IP)
                                       ├── vercel pull/build/deploy --prebuilt --prod ──▶ Vercel (Next.js web, HTTPS + CDN)
                                       └── Smoke test: /health, /api/v1/products, trang web ── lỗi ──▶ Rollback
 Người dùng ── HTTPS ──▶ Vercel (web) ── HTTPS ──▶ Render (API)
 ```
 
-- Database **không có địa chỉ public**: chỉ API trong cùng region Render dùng *Internal Database URL*. Vì vậy runner GitHub không kết nối được DB; migration chạy trong container API (mục 5).
+- Database ở Supabase **chỉ nhận kết nối TLS từ IP được phép** (mục 3.1). Runner GitHub không nằm trong danh sách; migration chạy trong container API (mục 5).
 - Mọi secret nằm ở GitHub Secrets, Render Environment hoặc Vercel Environment. Không có secret trong repository hay log CI.
 
 ## 3. Thiết lập một lần (việc của chủ repo)
 
-### 3.1 Render PostgreSQL
+### 3.1 Supabase PostgreSQL (ADR-010)
 
-1. Render Dashboard → **New → PostgreSQL**. Tên `brewlite-db`, Region **Singapore**, phiên bản **16**.
-2. Trong mục **Access Control** của database, **xóa mọi nguồn ngoài** (để trống danh sách IP) nhằm tắt external access.
-3. Sao chép **Internal Database URL** (dạng `postgresql://…@dpg-xxxx-a/brewlite`) để dùng ở bước 3.2. Không dùng *External Database URL*.
+1. [supabase.com](https://supabase.com) → **New project**. Region **Singapore**. Lưu mật khẩu database vào trình quản lý mật khẩu.
+2. **Connect → Session pooler** (cổng **5432**): sao chép chuỗi, điền mật khẩu và thêm tham số vào cuối:
+   `postgresql://postgres.<project-ref>:<mật khẩu>@<pooler-host>:5432/postgres?schema=public&sslmode=require&connection_limit=5&connect_timeout=30`.
+   Mật khẩu có ký tự đặc biệt (`@ : / ? #`) thì phải mã hóa URL. Không dùng cổng 6543.
+3. Đặt chuỗi này vào `SUPABASE_DATABASE_URL` trong `.env` (local) và `DATABASE_URL` trên Render. **Không** dán vào chat, issue hay commit.
+4. Tạo bảng: container API tự chạy `prisma migrate deploy` khi khởi động.
+5. Nạp menu và tài khoản demo **đúng một lần**, khi DB còn trống: local thêm `SUPABASE_SEED=true` trước lệnh `docker compose`, Render đặt `SEED_ON_START=true` rồi đổi lại `false`. Đặt `SEED_DEMO_PASSWORD` mạnh trước: mật khẩu mặc định nằm công khai trong repo, mà seed tạo cả tài khoản quản lý. Chạy seed lại sẽ **ghi đè giá và tồn kho**.
+6. Khóa truy cập trong dashboard:
+   - Tắt **Data API** (dự án không dùng). RLS đã bật sẵn cho mọi bảng là lớp bảo vệ thứ hai.
+   - Bật **SSL enforcement**.
+   - **Network Restrictions**: chỉ cho dải IP outbound của Render (xem ở trang service trên Render) và IP máy phát triển khi cần. Tài liệu Supabase không nói rõ mục này có ở gói Free hay không, cần kiểm tra trong dashboard.
+
+Integration test (`test:int`) từ chối chạy nếu `DATABASE_URL` không phải localhost, để không ghi rác vào dữ liệu thật.
 
 ### 3.2 Render Web Service (API)
 
@@ -88,12 +98,12 @@ Nên đặt Secrets trong *Environment secrets* của `production`. Thiếu cấ
 |---|---|---|---|
 | `NODE_ENV` | Render | `production` | |
 | `PORT` | Render | `10000` | Cổng Render chuyển tiếp tới |
-| `DATABASE_URL` | Render (secret) | Internal Database URL | Có `?schema=public` nếu cần; **không** commit |
+| `DATABASE_URL` | Render (secret) | Chuỗi Session pooler của Supabase (mục 3.1) | Có `schema=public` và `sslmode=require`; **không** commit |
 | `JWT_SECRET` | Render (secret) | chuỗi ngẫu nhiên ≥ 32 ký tự | Tạo bằng `openssl rand -base64 48`. Thiếu thì API từ chối khởi động |
 | `JWT_EXPIRES_IN` | Render | `3600` (giây) | ADR-006 |
 | `CORS_ORIGIN` | Render | URL web Vercel, nhiều origin ngăn cách bằng dấu phẩy | Không dùng `*` |
-| `PAYMENT_MOCK_ENABLED` | Render | `true` | Cổng thanh toán mô phỏng (ADR-005) |
-| `PAYMENT_GATEWAY_URL` | Render | `<API>/api/v1/mock-gateway` | |
+| `PAYMENT_TIMEOUT_MS` | Render | `10000` | Quá thời gian này trả 202 PENDING (AC-05.7) |
+| `TRUST_PROXY_HOPS` | Render | số proxy đứng trước API, **phải đo** | Để `0` thì mọi khách bị tính chung IP của proxy: cả quán chỉ đăng nhập được 5 lần/phút. Để lớn hơn thực tế thì kẻ tấn công giả được IP. Cách đo: đăng nhập sai 6 lần từ 4G để bị 429, rồi thử từ Wi-Fi; nếu Wi-Fi cũng bị 429 thì tăng thêm 1 |
 | `SEED_ON_START` | Render | `true` **chỉ lần đầu**, sau đó `false` | Seed đặt lại tồn kho về giá trị mẫu mỗi lần chạy, nên tắt sau khi có dữ liệu thật |
 | `SEED_DEMO_PASSWORD` | Render (secret) | mật khẩu demo riêng | Dùng cho 3 tài khoản demo |
 | `LOG_LEVEL` | Render | `info` | |
@@ -114,7 +124,7 @@ Mẫu đầy đủ cho local: [`.env.example`](../.env.example).
 | 5 | `deploy` (smoke) | `GET /health`, `GET /api/v1/products`, `GET <WEB_URL>/` phải trả 200, thử lại tối đa 30 lần × 20 giây (Render free có thể đang ngủ) |
 | 6 | `deploy` (rollback) | Smoke test lỗi thì gọi lại hook với SHA của bản triển khai tốt trước đó, rồi job thất bại |
 
-**Migration an toàn.** Database không public nên runner không chạy `prisma migrate deploy` trực tiếp được. Thay vào đó `apps/api/docker-entrypoint.sh` chạy `prisma migrate deploy` ngay khi container khởi động, trước `node dist/main.js`:
+**Migration an toàn.** Database chỉ nhận IP được phép nên runner không chạy `prisma migrate deploy` trực tiếp được. Thay vào đó `apps/api/docker-entrypoint.sh` chạy `prisma migrate deploy` ngay khi container khởi động, trước `node dist/main.js`:
 
 - Migration lỗi → container thoát, health check của Render không qua → **Render giữ nguyên bản cũ đang phục vụ** (không downtime).
 - Migration viết theo kiểu *expand → contract* (ADR-004): chỉ thêm bảng/cột nullable ở bản này, xóa/đổi tên ở bản sau, nhờ đó bản API cũ vẫn chạy được trên schema mới khi rollback.
@@ -149,13 +159,13 @@ Render → `brewlite-api` → **Manual Deploy → Deploy an existing image** ho�
 Vercel → Project → **Deployments** → chọn bản tốt trước đó → **Promote to Production** (hoặc `vercel rollback`).
 
 ### 7.5 Database
-Nếu migration mới gây lỗi dữ liệu: rollback image (7.2), sau đó viết migration sửa tiếp (không sửa tay bảng `_prisma_migrations`). Bản sao lưu: Render PostgreSQL gói trả phí có point-in-time recovery; gói free không có, nên dữ liệu production phải chấp nhận được việc tạo lại bằng migrate + seed.
+Nếu migration mới gây lỗi dữ liệu: rollback image (7.2), sau đó viết migration sửa tiếp (không sửa tay bảng `_prisma_migrations`). Bản sao lưu: chạy `pg_dump` thủ công trước mỗi migration lớn; kiểm tra chính sách backup của gói Supabase đang dùng.
 
 ## 8. Rủi ro vận hành
 
 | Rủi ro | Xử lý |
 |---|---|
-| Render PostgreSQL free **hết hạn sau 30 ngày** (R1) | Trước hạn: nâng lên gói Basic (~6 USD/tháng), hoặc tạo DB mới, cập nhật `DATABASE_URL`, deploy lại (migrate tự chạy) và `SEED_ON_START=true` một lần |
+| DB Supabase có địa chỉ public | Làm đủ mục 3.1 bước 6; kiểm tra lại sau mỗi lần đổi cấu hình |
 | Render free ngủ (R8) | Smoke test có thử lại; đánh thức trước khi demo (mục 6) |
 | CORS sai sau khi đổi domain | Cập nhật `CORS_ORIGIN` ở Render và `NEXT_PUBLIC_API_URL` ở Vercel, rồi deploy lại web (biến này nhúng lúc build) |
 | Lộ secret | Xoay `JWT_SECRET` (đăng xuất mọi người dùng), tạo lại deploy hook, thu hồi token Vercel/PAT |
@@ -164,7 +174,7 @@ Nếu migration mới gây lỗi dữ liệu: rollback image (7.2), sau đó vi�
 
 - [ ] URL web production mở được bằng HTTPS, đi hết luồng menu → giỏ → đăng nhập → thanh toán → xác nhận đơn
 - [ ] `GET <API>/health` trả 200 và báo DB kết nối được
-- [ ] Database production không có địa chỉ public (Render → Access Control rỗng, API dùng Internal URL)
+- [ ] Supabase: Data API tắt, SSL enforcement bật, Network Restrictions chỉ có IP của API
 - [ ] `cd.yml` chạy xanh từ push → smoke test; có ảnh/link lượt chạy ở báo cáo
 - [ ] Đã thử rollback (7.2) ít nhất một lần và chụp kết quả
 - [ ] Không có secret trong repository và log CI (`git grep -n "postgresql://"`, kiểm tra log)

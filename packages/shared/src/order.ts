@@ -2,6 +2,8 @@
 import type { SizeCode } from './product';
 
 export type OrderStatus = 'PENDING_PAYMENT' | 'PAID' | 'PREPARING' | 'READY' | 'COMPLETED' | 'CANCELLED';
+/** Vì sao đơn bị hủy: khách tự hủy, hết giờ giữ món (BR-08), thanh toán lỗi 3 lần (BR-09). */
+export type CancelReason = 'CUSTOMER' | 'EXPIRED' | 'PAYMENT_FAILED';
 export type PaymentMethod = 'CARD' | 'WALLET';
 
 export const MAX_CUPS_PER_ORDER = 20; // BR-03
@@ -46,8 +48,10 @@ export interface OrderView {
   expiresAt: string;
   createdAt: string;
   items: OrderItemView[];
-  timeline: { status: OrderStatus; at: string }[];
+  timeline: { status: OrderStatus; at: string; reason?: CancelReason }[];
   payment: { method: PaymentMethod; cardLast4: string | null } | null;
+  /** PROCESSING: có giao dịch đang chờ cổng trả kết quả. REFUNDED: tiền về sau khi đơn hủy và đã hoàn (BR-19). */
+  paymentState: 'PROCESSING' | 'REFUNDED' | null;
 }
 
 export interface OrderListItem {

@@ -1,4 +1,4 @@
-import type { OrderStatus } from '@brewlite/shared';
+import type { CancelReason, OrderStatus } from '@brewlite/shared';
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
   PENDING_PAYMENT: 'Chờ thanh toán',
@@ -7,6 +7,12 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   READY: 'Sẵn sàng nhận',
   COMPLETED: 'Hoàn tất',
   CANCELLED: 'Đã hủy',
+};
+
+export const CANCEL_REASON: Record<CancelReason, string> = {
+  CUSTOMER: 'Bạn đã hủy đơn này.',
+  EXPIRED: 'Đơn tự hủy vì đã hết 15 phút giữ món mà chưa thanh toán.',
+  PAYMENT_FAILED: 'Đơn bị hủy vì thanh toán không thành công 3 lần.',
 };
 
 export const isFinal = (status: OrderStatus | undefined): boolean => status === 'COMPLETED' || status === 'CANCELLED';

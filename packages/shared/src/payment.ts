@@ -84,12 +84,13 @@ export interface PaymentResponse {
 }
 
 /** Lý do thất bại trả về ở details.reason của lỗi 402. */
-export type PaymentFailReason = 'CARD_DECLINED' | 'INSUFFICIENT_FUNDS' | 'WALLET_DECLINED';
+export type PaymentFailReason = 'CARD_DECLINED' | 'INSUFFICIENT_FUNDS' | 'WALLET_DECLINED' | 'GATEWAY_ERROR';
 
 export const PAYMENT_FAIL_MESSAGES: Record<PaymentFailReason, string> = {
   CARD_DECLINED: 'Thẻ bị từ chối. Vui lòng thử thẻ khác.',
   INSUFFICIENT_FUNDS: 'Thẻ không đủ số dư.',
   WALLET_DECLINED: 'Ví không đủ số dư hoặc bị từ chối.',
+  GATEWAY_ERROR: 'Cổng thanh toán gặp sự cố, giao dịch chưa được thực hiện. Vui lòng thử lại.',
 };
 
 /** Thẻ/ví thử của gateway mô phỏng (docs/deployment.md, README). */

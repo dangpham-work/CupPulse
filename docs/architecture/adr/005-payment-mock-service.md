@@ -29,3 +29,10 @@
 - (+) Giữ đúng hợp đồng HTTP + idempotency như một cổng thật.
 - (−) Không độc lập về lỗi: API sập thì mock cũng sập.
 - (−) Endpoint mock nằm chung domain API. Chỉ bật khi `PAYMENT_MOCK_ENABLED=true` và không nhận dữ liệu thẻ thật.
+
+## Cập nhật 2026-12-11: hiện thực thực tế và phục hồi
+
+- Mock hiện là class `MockGateway` gọi **trực tiếp trong tiến trình** qua giao diện `PaymentGateway`, **không** qua HTTP. Chưa có endpoint `/mock-gateway`, `PAYMENT_GATEWAY_URL` hay `PAYMENT_MOCK_ENABLED`. Thay cổng thật vẫn chỉ cần viết adapter mới.
+- Giao dịch lưu ở bảng `mock_charges` như quyết định ban đầu (trước bản này chỉ nằm trong RAM).
+- Giao diện có thêm `refund(ref)`; `status(ref)` phân biệt `NOT_FOUND` (chắc chắn chưa trừ tiền) với `PENDING` (chưa rõ).
+- Payment `PENDING` được ghi và gắn vào Idempotency-Key **trước** khi gọi cổng. Lỗi mạng hay timeout giữ `PENDING`, rồi `PaymentsService.reconcilePending()` hỏi lại cổng.

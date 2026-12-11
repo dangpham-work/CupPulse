@@ -3,6 +3,7 @@ import { loadEnv } from '../../config/env';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { LoginThrottle } from './login-throttle';
 import { RolesGuard } from './roles.guard';
 import { JWT_CONFIG, TokenService, type JwtConfig } from './token.service';
 
@@ -20,6 +21,7 @@ import { JWT_CONFIG, TokenService, type JwtConfig } from './token.service';
     },
     { provide: TokenService, useFactory: (config: JwtConfig) => new TokenService(config), inject: [JWT_CONFIG] },
     AuthService,
+    LoginThrottle,
     JwtAuthGuard,
     RolesGuard,
   ],

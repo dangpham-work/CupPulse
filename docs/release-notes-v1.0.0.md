@@ -11,6 +11,7 @@
 - Thanh toán Ví/Thẻ mô phỏng, Idempotency-Key, tối đa 3 lần thất bại (FR-05, FR-06).
 - Xác nhận và theo dõi đơn, lịch sử đơn (FR-07, FR-08).
 - Màn nhân viên quầy đổi trạng thái đơn (FR-12).
+- Khách tự hủy đơn chưa thanh toán; đơn hủy hiện lý do (FR-13).
 - PWA: service worker, trang offline (NFR-11).
 
 ## Hạ tầng
@@ -18,7 +19,7 @@
 - CD: image GHCR theo commit SHA / semver, deploy Render + Vercel, smoke test, rollback.
 
 ## Chưa có (không làm trong v1.0.0)
-Khuyến mãi (FR-14), tích điểm (FR-15), hủy đơn thủ công (FR-13), quản lý sản phẩm (FR-16), tìm kiếm phía API `?q=`, báo cáo doanh thu (FR-19), Web Push (FR-20).
+Khuyến mãi (FR-14), tích điểm (FR-15), quản lý sản phẩm (FR-16), tìm kiếm phía API `?q=`, báo cáo doanh thu (FR-19), Web Push (FR-20).
 
 ## Giới hạn đã biết
 - Payment Service là mô phỏng nằm trong API, không xử lý tiền thật.

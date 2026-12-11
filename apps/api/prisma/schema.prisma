@@ -1,5 +1,6 @@
 // BrewLite – schema PostgreSQL (Prisma). Sprint 1: catalog (Class-01: Category, Product, ProductSize, Topping).
 // Quy tắc migration: expand → contract (ADR-004).
+// Bảng mới phải có `ENABLE ROW LEVEL SECURITY` trong migration: Supabase mở Data API cho schema public (ADR-010, INT-T18).
 
 generator client {
   provider      = "prisma-client-js"
@@ -95,6 +96,12 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum CancelReason {
+  CUSTOMER // khách tự hủy
+  EXPIRED // hết 15 phút giữ món
+  PAYMENT_FAILED // thanh toán lỗi 3 lần
+}
+
 enum PaymentMethod {
   CARD
   WALLET
@@ -104,35 +111,37 @@ enum PaymentStatus {
   PENDING
   SUCCEEDED
   FAILED
+  REFUNDED // tiền về sau khi đơn đã hủy, đã hoàn lại (BR-19)
 }
 
 model User {
-  id            String   @id @default(uuid()) @db.Uuid
-  email         String   @unique // luôn lưu chữ thường (AC-09.3)
-  passwordHash  String   @map("password_hash")
-  fullName      String   @map("full_name")
+  id            String             @id @default(uuid()) @db.Uuid
+  email         String             @unique // luôn lưu chữ thường (AC-09.3)
+  passwordHash  String             @map("password_hash")
+  fullName      String             @map("full_name")
   phone         String?
-  role          Role     @default(CUSTOMER)
-  loyaltyPoints Int      @default(0) @map("loyalty_points")
-  createdAt     DateTime @default(now()) @map("created_at")
+  role          Role               @default(CUSTOMER)
+  loyaltyPoints Int                @default(0) @map("loyalty_points")
+  createdAt     DateTime           @default(now()) @map("created_at")
   orders        Order[]
   idempotency   IdempotencyKey[]
+  orderActions  OrderStatusEvent[]
 
   @@map("users")
 }
 
 model Order {
-  id        String      @id @default(uuid()) @db.Uuid
-  code      String      @unique // BL-YYMMDD-NNNN (BR-16)
-  userId    String      @map("user_id") @db.Uuid
-  user      User        @relation(fields: [userId], references: [id])
-  status    OrderStatus @default(PENDING_PAYMENT)
+  id        String             @id @default(uuid()) @db.Uuid
+  code      String             @unique // BL-YYMMDD-NNNN (BR-16)
+  userId    String             @map("user_id") @db.Uuid
+  user      User               @relation(fields: [userId], references: [id])
+  status    OrderStatus        @default(PENDING_PAYMENT)
   subtotal  Int
-  discount  Int         @default(0)
+  discount  Int                @default(0)
   total     Int
-  expiresAt DateTime    @map("expires_at")
-  createdAt DateTime    @default(now()) @map("created_at")
-  updatedAt DateTime    @updatedAt @map("updated_at")
+  expiresAt DateTime           @map("expires_at")
+  createdAt DateTime           @default(now()) @map("created_at")
+  updatedAt DateTime           @updatedAt @map("updated_at")
   items     OrderItem[]
   payments  Payment[]
   events    OrderStatusEvent[]
@@ -144,29 +153,33 @@ model Order {
 
 /// Snapshot tên và giá lúc đặt (BR-06).
 model OrderItem {
-  id           String   @id @default(uuid()) @db.Uuid
-  orderId      String   @map("order_id") @db.Uuid
-  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  productId    String   @map("product_id") @db.Uuid
-  productName  String   @map("product_name")
-  size         SizeCode
-  sizeExtra    Int      @map("size_extra")
-  toppings     Json     @default("[]") // [{ id, name, price }]
-  note         String   @default("")
-  quantity     Int
-  unitPrice    Int      @map("unit_price")
-  lineTotal    Int      @map("line_total")
+  id          String   @id @default(uuid()) @db.Uuid
+  orderId     String   @map("order_id") @db.Uuid
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String   @map("product_id") @db.Uuid
+  productName String   @map("product_name")
+  size        SizeCode
+  sizeExtra   Int      @map("size_extra")
+  toppings    Json     @default("[]") // [{ id, name, price }]
+  note        String   @default("")
+  quantity    Int
+  unitPrice   Int      @map("unit_price")
+  lineTotal   Int      @map("line_total")
 
   @@index([orderId])
   @@map("order_items")
 }
 
 model OrderStatusEvent {
-  id        String      @id @default(uuid()) @db.Uuid
-  orderId   String      @map("order_id") @db.Uuid
-  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  status    OrderStatus
-  createdAt DateTime    @default(now()) @map("created_at")
+  id         String        @id @default(uuid()) @db.Uuid
+  orderId    String        @map("order_id") @db.Uuid
+  order      Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus OrderStatus?  @map("from_status")
+  status     OrderStatus
+  actorId    String?       @map("actor_id") @db.Uuid // null = hệ thống (thanh toán, hết hạn)
+  actor      User?         @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  reason     CancelReason?
+  createdAt  DateTime      @default(now()) @map("created_at")
 
   @@index([orderId, createdAt])
   @@map("order_status_events")
@@ -193,7 +206,8 @@ model Payment {
   createdAt  DateTime      @default(now()) @map("created_at")
 
   @@index([orderId])
-  // BR-10: tối đa 1 payment SUCCEEDED cho mỗi đơn (partial unique index trong migration SQL).
+  @@index([status, createdAt])
+  // BR-10: tối đa 1 payment SUCCEEDED và 1 payment PENDING cho mỗi đơn (partial unique index trong migration SQL).
   @@map("payments")
 }
 
@@ -205,8 +219,22 @@ model IdempotencyKey {
   requestHash  String   @map("request_hash")
   statusCode   Int?     @map("status_code") // null = đang xử lý
   responseBody Json?    @map("response_body")
+  paymentId    String?  @map("payment_id") @db.Uuid // có giá trị = đã (hoặc sắp) gọi cổng, không được xóa khóa
   createdAt    DateTime @default(now()) @map("created_at")
 
   @@id([userId, key])
   @@map("idempotency_keys")
+}
+
+/// Sổ giao dịch của cổng thanh toán mô phỏng (ADR-005). Chỉ MockGateway đọc/ghi; không lưu số thẻ (BR-18).
+model MockCharge {
+  ref        String        @id @db.Uuid // = Payment.id
+  amount     Int
+  result     PaymentStatus // SUCCEEDED hoặc FAILED, có hiệu lực từ settleAt
+  failReason String?       @map("fail_reason")
+  settleAt   DateTime      @map("settle_at")
+  refundedAt DateTime?     @map("refunded_at")
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  @@map("mock_charges")
 }

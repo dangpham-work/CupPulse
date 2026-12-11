@@ -79,17 +79,18 @@ Các quy tắc dưới đây được tham chiếu trong tiêu chí chấp nhậ
 | BR-05 | Server **luôn tự tính lại giá** từ database và bỏ qua giá client gửi lên. Nếu tổng server tính khác `expectedTotal` client gửi kèm thì trả **409 `PRICE_CHANGED`** kèm giá mới. |
 | BR-06 | Khi tạo đơn, **tên và đơn giá** của sản phẩm, size, topping được **chụp lại (snapshot)** vào `OrderItem`. Sửa menu về sau không làm đổi đơn cũ. |
 | BR-07 | Tồn kho được **kiểm tra và trừ trong cùng một transaction** với việc tạo đơn. Chỉ cần một món không đủ là cả đơn bị từ chối (**409 `OUT_OF_STOCK`**) và không món nào bị trừ kho. Tồn kho không bao giờ âm. |
-| BR-08 | Đơn ở trạng thái `PENDING_PAYMENT` quá **15 phút** (`expiresAt`) sẽ bị hủy tự động và **hoàn lại tồn kho**. |
-| BR-09 | Mỗi đơn được thanh toán thất bại **tối đa 3 lần**. Lần thất bại thứ 3 làm đơn chuyển `CANCELLED` và hoàn lại tồn kho. |
-| BR-10 | Mỗi đơn có **tối đa 1 payment `SUCCEEDED`**. Số tiền thanh toán luôn bằng `Order.total`. |
+| BR-08 | Đơn ở trạng thái `PENDING_PAYMENT` quá **15 phút** (`expiresAt`) sẽ bị hủy tự động và **hoàn lại tồn kho**. Nếu lúc đó còn giao dịch đang chờ cổng trả kết quả thì đợi thêm **tối đa 10 phút** rồi mới hủy. |
+| BR-09 | Mỗi đơn được thanh toán thất bại **tối đa 3 lần**. Lần thất bại thứ 3 làm đơn chuyển `CANCELLED` và hoàn lại tồn kho. Lỗi của cổng thanh toán (`GATEWAY_ERROR`) không tính là lần thất bại. |
+| BR-10 | Mỗi đơn có **tối đa 1 payment `SUCCEEDED`**. Số tiền thanh toán luôn bằng `Order.total`. Mỗi đơn có **tối đa 1 payment `PENDING`**, nên không thể bị trừ tiền hai lần dù gửi hai `Idempotency-Key`. |
 | BR-11 | Mỗi yêu cầu thanh toán phải kèm header **`Idempotency-Key`** (UUID v4) do client sinh, có hiệu lực **24 giờ** trong phạm vi một người dùng. Gửi lại cùng khóa và cùng nội dung thì nhận **đúng kết quả cũ**, Payment Service **không bị gọi lần hai**. Cùng khóa nhưng khác nội dung thì nhận **422 `IDEMPOTENCY_KEY_REUSED`**. |
-| BR-12 | Luồng trạng thái đơn hợp lệ: `PENDING_PAYMENT → PAID` (thanh toán thành công); `PENDING_PAYMENT → CANCELLED` (khách hủy, quá hạn, hoặc thất bại lần 3); `PAID → PREPARING → READY → COMPLETED` (nhân viên). Mọi chuyển trạng thái khác bị từ chối. **Không hủy được đơn đã `PAID`** (không có hoàn tiền). |
+| BR-12 | Luồng trạng thái đơn hợp lệ: `PENDING_PAYMENT → PAID` (thanh toán thành công); `PENDING_PAYMENT → CANCELLED` (khách hủy, quá hạn, hoặc thất bại lần 3); `PAID → PREPARING → READY → COMPLETED` (nhân viên). Mọi chuyển trạng thái khác bị từ chối. **Không hủy được đơn đã `PAID`** (không có hoàn tiền; ngoại lệ duy nhất là BR-19). |
 | BR-13 | Mã khuyến mãi hợp lệ khi đang bật, nằm trong thời hạn, `usedCount < usageLimit` và Tạm tính ≥ `minOrderValue`. Loại `PERCENT` có trần `maxDiscount`; loại `FIXED` không vượt Tạm tính. Mỗi đơn **tối đa 1 mã**. `usedCount` chỉ tăng khi đơn chuyển `PAID`. |
 | BR-14 | **Tích điểm:** khi đơn chuyển `PAID`, khách được `floor(Tổng / 10.000)` điểm. Mỗi đơn chỉ được cộng điểm **một lần**. |
 | BR-15 | **Đổi điểm** (Could): 1 điểm = 1.000 ₫, tối đa 50% Tạm tính sau khuyến mãi. Điểm bị trừ khi đơn `PAID` và được giữ nguyên nếu đơn bị hủy. |
 | BR-16 | Mã đơn có dạng `BL-YYMMDD-NNNN`. `NNNN` tăng dần trong ngày và đồng thời là **số gọi món** hiển thị ở quầy. |
 | BR-17 | Khách hàng chỉ xem và thao tác được trên **đơn của chính mình**. Truy cập đơn người khác trả **404** (không tiết lộ đơn đó có tồn tại). |
 | BR-18 | **Không lưu số thẻ đầy đủ và CVV.** Số thẻ chỉ được chuyển tiếp tới Payment Service. Database chỉ lưu `cardLast4` và `cardBrand`. |
+| BR-19 | Tiền về **sau khi đơn đã hủy** thì hệ thống **tự hoàn toàn bộ**, payment chuyển `REFUNDED`. Hoàn lỗi thì giữ `PENDING` và thử lại ở lần đối soát sau. |
 
 ### 3.1 Dữ liệu test của Payment Service mô phỏng
 
@@ -199,6 +200,9 @@ Mọi người dùng, kể cả chưa đăng nhập, xem được danh sách s�
 | AC-05.6 | Thất bại lần thứ 3 thì đơn chuyển `CANCELLED` và tồn kho được hoàn lại (BR-09). |
 | AC-05.7 | Payment Service **không phản hồi trong 10 giây** thì trả **202** `{ status: "PENDING" }`. Giao diện hiện "Đang xử lý" và tự gửi lại **cùng `Idempotency-Key`** để lấy kết quả cuối. |
 | AC-05.8 | Bảng `payments` **không có** số thẻ đầy đủ hay CVV, chỉ có `cardLast4` và `cardBrand` (BR-18). Log ứng dụng cũng không chứa các giá trị này. |
+| AC-05.9 | Đơn đang có giao dịch `PENDING` mà nhận khóa mới thì trả **409 `PAYMENT_IN_PROGRESS`**, không gọi cổng. Giao diện chờ giao dịch cũ thay vì cho trả tiền lần nữa. |
+| AC-05.10 | Tác vụ nền chạy **mỗi 15 giây**, hỏi lại cổng và chốt mọi giao dịch `PENDING` quá 10 giây, kể cả khi khách đã đóng trình duyệt hoặc API vừa khởi động lại. |
+| AC-05.11 | Tiền về sau khi đơn đã hủy thì hoàn đúng 1 lần (BR-19). `GET /orders/:id` trả `paymentState = "REFUNDED"` và giao diện báo đã hoàn tiền. |
 
 #### FR-06 – Idempotency khi gửi lại yêu cầu thanh toán · **Must**
 
@@ -207,7 +211,7 @@ Mọi người dùng, kể cả chưa đăng nhập, xem được danh sách s�
 | AC-06.1 | `POST /payments` **thiếu header `Idempotency-Key`** hoặc giá trị không phải UUID thì trả **400**. |
 | AC-06.2 | Gửi lại **cùng khóa, cùng body** trong 24 giờ thì nhận **cùng mã HTTP và cùng body** như lần đầu. Payment Service được gọi **đúng 1 lần** (kiểm bằng bộ đếm cuộc gọi của mock). |
 | AC-06.3 | Cùng khóa nhưng **khác body** thì trả **422 `IDEMPOTENCY_KEY_REUSED`**. |
-| AC-06.4 | Hai request **đồng thời** cùng khóa thì chỉ một request được xử lý. Request còn lại nhận cùng kết quả hoặc **409 `REQUEST_IN_PROGRESS`**. |
+| AC-06.4 | Hai request **đồng thời** cùng khóa thì chỉ một request được xử lý. Request còn lại nhận cùng kết quả hoặc **409 `REQUEST_IN_PROGRESS`**. API sập giữa chừng thì khóa được giải phóng sau khoảng 15 giây, không kẹt 24 giờ. |
 | AC-06.5 | Đơn **đã `PAID`** mà nhận yêu cầu thanh toán với **khóa mới** thì trả **409 `ORDER_ALREADY_PAID`**. Không bao giờ có 2 payment `SUCCEEDED` cho một đơn (BR-10). |
 
 #### FR-07 – Xác nhận và theo dõi trạng thái đơn · **Must**
@@ -245,6 +249,7 @@ Mọi người dùng, kể cả chưa đăng nhập, xem được danh sách s�
 | AC-10.3 | Endpoint cần đăng nhập trả **401** khi token thiếu, sai chữ ký hoặc hết hạn (60 phút). |
 | AC-10.4 | Đăng xuất thì xóa token phía client và chuyển về menu. Các request sau đó không còn gửi token. |
 | AC-10.5 | Token hết hạn giữa chừng thì giao diện chuyển tới đăng nhập kèm `returnUrl` và **không mất giỏ hàng**. |
+| AC-10.6 | Quá giới hạn số lần thử (NFR-08) thì trả **429 `TOO_MANY_ATTEMPTS`** kèm header `Retry-After`, kể cả khi mật khẩu đúng. Email không tồn tại cũng bị đếm như thường. Giao diện nói rõ phải chờ bao lâu. |
 
 #### FR-11 – Phân quyền theo vai trò · **Must**
 
@@ -262,15 +267,16 @@ Mọi người dùng, kể cả chưa đăng nhập, xem được danh sách s�
 | AC-12.1 | `GET /staff/orders?status=PAID,PREPARING,READY` trả các đơn theo trạng thái, **cũ nhất trước**. Không trả đơn `PENDING_PAYMENT`. |
 | AC-12.2 | Màn hình nhân viên hiện đơn theo 3 cột *Đã thanh toán – Đang pha – Sẵn sàng*, mỗi đơn có số gọi món, món, size, topping và ghi chú. Đơn mới xuất hiện trong **≤ 5 giây**. |
 | AC-12.3 | `PATCH /staff/orders/:id/status { status }` chỉ chấp nhận chuyển trạng thái đúng BR-12. Sai luồng (ví dụ `PAID → READY`) thì trả **409 `INVALID_TRANSITION`**. |
-| AC-12.4 | Mỗi lần chuyển trạng thái đều ghi lịch sử gồm trạng thái cũ, trạng thái mới, người thực hiện và thời điểm. |
+| AC-12.4 | Mỗi lần chuyển trạng thái đều ghi lịch sử gồm trạng thái cũ, trạng thái mới, người thực hiện và thời điểm. Thao tác của hệ thống (thanh toán, hết hạn) để trống người thực hiện. API không trả người thực hiện cho khách. |
 
 #### FR-13 – Hủy đơn chưa thanh toán và tự hủy đơn quá hạn · **Should**
 
 | AC | Tiêu chí chấp nhận |
 |---|---|
 | AC-13.1 | `POST /orders/:id/cancel` của chủ đơn khi đơn đang `PENDING_PAYMENT` thì đơn chuyển `CANCELLED` và **tồn kho được hoàn lại trong cùng transaction**. |
-| AC-13.2 | Hủy đơn ở trạng thái khác `PENDING_PAYMENT` thì trả **409 `ORDER_NOT_CANCELLABLE`**. |
-| AC-13.3 | Tác vụ định kỳ chạy **mỗi phút**, hủy đơn `PENDING_PAYMENT` đã quá `expiresAt` và hoàn lại tồn kho. Đơn quá hạn không quá 1 phút sau `expiresAt` là đã bị hủy. |
+| AC-13.2 | Hủy đơn ở trạng thái khác `PENDING_PAYMENT` thì trả **409 `ORDER_NOT_CANCELLABLE`**. Đơn đang chờ kết quả thanh toán thì trả **409 `PAYMENT_IN_PROGRESS`**. |
+| AC-13.3 | Tác vụ định kỳ chạy **mỗi phút**, hủy đơn `PENDING_PAYMENT` đã quá `expiresAt` và hoàn lại tồn kho. Đơn quá hạn không quá 1 phút sau `expiresAt` là đã bị hủy. Ngoại lệ: đơn còn giao dịch đang chờ (BR-08). |
+| AC-13.4 | Đơn hủy lưu lý do `CUSTOMER`, `EXPIRED` hoặc `PAYMENT_FAILED` và hiện cho khách. |
 
 #### FR-14 – Áp dụng mã khuyến mãi · **Should**
 
@@ -347,7 +353,7 @@ Mọi người dùng, kể cả chưa đăng nhập, xem được danh sách s�
 | NFR-05 | Bảo mật | Validate dữ liệu | Must | **Mọi** body và query đều được validate ở backend theo whitelist; trường lạ bị từ chối. Dữ liệu sai trả **400**, không bao giờ trả 500. Frontend validate cùng quy tắc trước khi gửi. | Integration test với dữ liệu sai |
 | NFR-06 | Bảo mật | Quản lý secret | Must | Không có secret trong repo hay lịch sử git; chỉ có `.env.example`. Secret production nằm trong GitHub Secrets hoặc biến môi trường của nền tảng. Bước quét secret trong CI **không phát hiện lỗi**. Log CI không in secret. | Quét secret (gitleaks) trong CI |
 | NFR-07 | Bảo mật | Mã hóa đường truyền | Must | Frontend và API production **chỉ chạy HTTPS**; truy cập HTTP được chuyển hướng sang HTTPS. Database production **không có địa chỉ public** (hoặc chỉ cho phép kết nối TLS từ API). | Kiểm tra URL, cấu hình nền tảng |
-| NFR-08 | Bảo mật | Chống dò mật khẩu và lạm dụng | Should | `POST /auth/login` giới hạn **5 lần/phút/IP**, quá thì trả **429**. Mọi API giới hạn chung **100 request/phút/IP**. Có header bảo mật (Helmet). CORS chỉ cho domain frontend. | Integration test |
+| NFR-08 | Bảo mật | Chống dò mật khẩu và lạm dụng | Should | `POST /auth/login` giới hạn **5 lần/phút/IP**, quá thì trả **429**. Mỗi tài khoản tối đa **10 lần sai liên tiếp trong 15 phút**, tính trên mọi IP. Mọi API giới hạn chung **100 request/phút/IP**. Có header bảo mật (Helmet). CORS chỉ cho domain frontend. | Integration test |
 | NFR-09 | Khả dụng | Mobile-first | Must | Mọi màn hình dùng tốt ở chiều rộng **360–430 px** không cuộn ngang. Vùng chạm ≥ **44×44 px**. Từ menu tới thanh toán xong một ly ≤ **8 lần chạm**. | Playwright viewport mobile + kiểm thử thủ công |
 | NFR-10 | Khả dụng | Truy cập (accessibility) | Should | Lighthouse Accessibility ≥ **90**. Mọi ô nhập có nhãn. Độ tương phản chữ ≥ **4,5:1**. Dùng được bằng bàn phím. | Lighthouse, axe |
 | NFR-11 | Khả dụng | PWA | Must | Có `manifest` (tên, icon 192/512, `display: standalone`) và service worker. Trình duyệt cho phép **"Cài đặt ứng dụng"**. Khi mất mạng có trang offline thông báo thay vì trang lỗi của trình duyệt. | Lighthouse PWA / DevTools Application |

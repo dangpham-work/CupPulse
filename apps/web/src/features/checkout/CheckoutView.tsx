@@ -18,6 +18,7 @@ import { ApiRequestError } from '@/lib/api';
 import { PaymentForm } from './PaymentForm';
 
 const MAX_POLLS = 40;
+const STILL_PROCESSING = 'Thanh toán đang được xử lý lâu hơn dự kiến. Vui lòng kiểm tra lại trong "Đơn hàng của tôi".';
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 type Stage = 'review' | 'pay' | 'unpayable';
@@ -80,6 +81,7 @@ export function CheckoutView({ orderId, pollMs = 2500 }: { orderId?: string; pol
         if (!alive.current) return;
         setOrder(data);
         setStage(data.status === 'PENDING_PAYMENT' ? 'pay' : 'unpayable');
+        if (data.status === 'PENDING_PAYMENT' && data.paymentState === 'PROCESSING') void waitForInFlight(data.id);
       })
       .catch(() => alive.current && setError('Không tải được đơn hàng.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -119,6 +121,32 @@ export function CheckoutView({ orderId, pollMs = 2500 }: { orderId?: string; pol
     }
   }
 
+  /** Đơn đang có giao dịch chưa rõ kết quả (mở lại trang, bấm lại): chờ nó xong, không gửi thanh toán mới (BR-10). */
+  async function waitForInFlight(id: string) {
+    setBusy(true);
+    setProcessing(true);
+    setError(null);
+    try {
+      for (let i = 0; i < MAX_POLLS; i += 1) {
+        await sleep(pollMs);
+        if (!alive.current) return;
+        const { data } = await auth.request<OrderView>(`/orders/${id}`);
+        if (data.paymentState === 'PROCESSING') continue;
+        if (data.status === 'PENDING_PAYMENT') setError('Giao dịch trước không thành công. Bạn có thể thử lại hoặc đổi phương thức.');
+        else router.push(`/orders/${id}`);
+        return;
+      }
+      setError(STILL_PROCESSING);
+    } catch (e) {
+      if (!(e instanceof ApiRequestError) || e.status !== 401) setError('Không kiểm tra được giao dịch. Vui lòng xem lại trong "Đơn hàng của tôi".');
+    } finally {
+      if (alive.current) {
+        setBusy(false);
+        setProcessing(false);
+      }
+    }
+  }
+
   async function pay(input: PaymentInput) {
     if (!order) return;
     setBusy(true);
@@ -135,7 +163,7 @@ export function CheckoutView({ orderId, pollMs = 2500 }: { orderId?: string; pol
         setProcessing(true);
         await sleep(pollMs);
       }
-      setError('Thanh toán đang được xử lý lâu hơn dự kiến. Vui lòng kiểm tra lại trong "Đơn hàng của tôi".');
+      setError(STILL_PROCESSING);
     } catch (e) {
       if (!(e instanceof ApiRequestError)) setError('Không thanh toán được. Vui lòng thử lại.');
       else if (e.code === 'PAYMENT_FAILED') {
@@ -143,8 +171,9 @@ export function CheckoutView({ orderId, pollMs = 2500 }: { orderId?: string; pol
         setError((reason && PAYMENT_FAIL_MESSAGES[reason]) ?? 'Thanh toán thất bại. Vui lòng thử lại hoặc đổi phương thức.');
       } else if (e.code === 'ORDER_NOT_PAYABLE') {
         setStage('unpayable');
-        setError('Đơn đã bị hủy hoặc hết hạn giữ món. Vui lòng đặt lại.');
-      } else if (e.code === 'ORDER_ALREADY_PAID') router.push(`/orders/${order.id}`);
+        setError(e.details?.refunded ? e.message : 'Đơn đã bị hủy hoặc hết hạn giữ món. Vui lòng đặt lại.');
+      } else if (e.code === 'PAYMENT_IN_PROGRESS') await waitForInFlight(order.id);
+      else if (e.code === 'ORDER_ALREADY_PAID') router.push(`/orders/${order.id}`);
       else if (e.status !== 401) setError(e.message);
     } finally {
       if (alive.current) {
@@ -172,7 +201,7 @@ export function CheckoutView({ orderId, pollMs = 2500 }: { orderId?: string; pol
           <span className="font-semibold text-ink">Đơn {order.code}</span>
           <span className="text-xl font-bold text-brand">{formatVnd(order.total)}</span>
         </div>
-        <Countdown expiresAt={order.expiresAt} onExpired={() => { setStage('unpayable'); setError('Đơn đã hết hạn giữ món. Vui lòng đặt lại.'); }} />
+        <Countdown expiresAt={order.expiresAt} onExpired={() => { if (processing) return; setStage('unpayable'); setError('Đơn đã hết hạn giữ món. Vui lòng đặt lại.'); }} />
         {processing && <p role="status" className="rounded-[10px] bg-tint px-3.5 py-2.5 text-sm font-medium text-brand">Đang xử lý thanh toán…</p>}
         {error && <p role="alert" className="rounded-[10px] bg-[#fdecea] px-3.5 py-2.5 text-sm font-medium text-[#8a1c10]">{error}</p>}
         <PaymentForm orderId={order.id} busy={busy} onSubmit={(input) => void pay(input)} />

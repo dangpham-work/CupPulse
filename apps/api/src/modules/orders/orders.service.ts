@@ -3,16 +3,20 @@ import {
   MAX_CUPS_PER_ORDER,
   MAX_TOPPINGS_PER_LINE,
   ORDER_TRANSITIONS,
+  type CancelReason,
   type OrderListItem,
   type OrderPage,
   type OrderStatus,
   type OrderView,
 } from '@brewlite/shared';
+import type { PaymentStatus, Prisma } from '@prisma/client';
 import { AppException } from '../../common/app-exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { CreateOrderDto } from './dto/create-order.dto';
 
 export const HOLD_MINUTES = 15; // BR-08
+/** Đơn quá hạn mà còn giao dịch đang chờ thì đợi thêm chừng này rồi mới hủy; tiền về sau đó sẽ được hoàn (BR-19). */
+const PENDING_PAYMENT_GRACE_MS = 10 * 60_000;
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 export const CLOCK = Symbol('CLOCK');
@@ -95,7 +99,7 @@ export class OrdersService {
       const qtyByProduct = new Map<string, number>();
       for (const l of lines) qtyByProduct.set(l.productId, (qtyByProduct.get(l.productId) ?? 0) + l.quantity);
       const short: string[] = [];
-      for (const [id, qty] of qtyByProduct) {
+      for (const [id, qty] of sortedById(qtyByProduct)) {
         const res = await tx.product.updateMany({
           where: { id, stock: { gte: qty } },
           data: { stock: { decrement: qty } },
@@ -126,7 +130,7 @@ export class OrdersService {
           total,
           expiresAt: new Date(now.getTime() + HOLD_MINUTES * 60_000),
           items: { create: lines },
-          events: { create: [{ status: 'PENDING_PAYMENT' }] },
+          events: { create: [{ status: 'PENDING_PAYMENT', actorId: userId }] },
         },
         include: orderInclude,
       });
@@ -180,7 +184,7 @@ export class OrdersService {
   }
 
   /** FR-12: nhân viên đổi trạng thái theo BR-12. PENDING_PAYMENT/CANCELLED do hệ thống xử lý, không qua đây. */
-  async advance(id: string, next: OrderStatus): Promise<OrderView> {
+  async advance(staffId: string, id: string, next: OrderStatus): Promise<OrderView> {
     if (next === 'PAID' || next === 'CANCELLED' || next === 'PENDING_PAYMENT') {
       throw new AppException('INVALID_TRANSITION', 'Nhân viên không đặt được trạng thái này', HttpStatus.CONFLICT);
     }
@@ -200,26 +204,52 @@ export class OrdersService {
       if (res.count === 0) {
         throw new AppException('INVALID_TRANSITION', 'Đơn vừa được cập nhật bởi người khác', HttpStatus.CONFLICT);
       }
-      await tx.orderStatusEvent.create({ data: { orderId: id, status: next } });
+      await tx.orderStatusEvent.create({ data: { orderId: id, fromStatus: order.status, status: next, actorId: staffId } });
       const row = await tx.order.findUniqueOrThrow({ where: { id }, include: orderInclude });
       return toView(row);
     });
   }
 
-  /** Hủy đơn PENDING_PAYMENT và hoàn kho (BR-08, BR-09). Trả true nếu thật sự hủy. Gọi trong transaction. */
-  async cancelAndRestock(tx: Tx, orderId: string): Promise<boolean> {
-    const res = await tx.order.updateMany({
-      where: { id: orderId, status: 'PENDING_PAYMENT' },
-      data: { status: 'CANCELLED' },
+  /** FR-13: khách tự hủy đơn của mình khi chưa trả tiền (AC-13.1, AC-13.2). */
+  async cancel(userId: string, id: string): Promise<OrderView> {
+    return this.prisma.$transaction(async (tx) => {
+      const owned = await tx.order.findFirst({ where: { id, userId }, select: { id: true } });
+      if (!owned) throw notFound();
+      if (!(await this.cancelAndRestock(tx, id, { reason: 'CUSTOMER', actorId: userId }))) {
+        const current = await tx.order.findUniqueOrThrow({ where: { id } });
+        if (current.status === 'PENDING_PAYMENT') {
+          throw new AppException('PAYMENT_IN_PROGRESS', 'Đơn đang có một giao dịch chờ kết quả', HttpStatus.CONFLICT);
+        }
+        throw new AppException('ORDER_NOT_CANCELLABLE', 'Đơn đã thanh toán hoặc đã kết thúc nên không hủy được', HttpStatus.CONFLICT);
+      }
+      return toView(await tx.order.findUniqueOrThrow({ where: { id }, include: orderInclude }));
     });
-    if (res.count === 0) return false;
+  }
+
+  /**
+   * Hủy đơn PENDING_PAYMENT và hoàn kho (BR-08, BR-09). Trả true nếu thật sự hủy. Gọi trong transaction.
+   * Không hủy khi còn giao dịch đang chờ cổng trả kết quả, trừ khi `force`.
+   */
+  async cancelAndRestock(
+    tx: Tx,
+    orderId: string,
+    { reason, actorId, force = false }: { reason: CancelReason; actorId?: string; force?: boolean },
+  ): Promise<boolean> {
+    // Khóa dòng đơn trước, rồi mới đếm payment: PaymentsService cũng khóa đơn trước khi tạo payment nên hai bên không chen nhau.
+    const locked = await tx.order.updateMany({
+      where: { id: orderId, status: 'PENDING_PAYMENT' },
+      data: { updatedAt: new Date() },
+    });
+    if (locked.count === 0) return false;
+    if (!force && (await tx.payment.count({ where: { orderId, status: 'PENDING' } })) > 0) return false;
+    await tx.order.update({ where: { id: orderId }, data: { status: 'CANCELLED' } });
     const items = await tx.orderItem.findMany({ where: { orderId } });
     const qty = new Map<string, number>();
     for (const i of items) qty.set(i.productId, (qty.get(i.productId) ?? 0) + i.quantity);
-    for (const [productId, n] of qty) {
+    for (const [productId, n] of sortedById(qty)) {
       await tx.product.update({ where: { id: productId }, data: { stock: { increment: n } } });
     }
-    await tx.orderStatusEvent.create({ data: { orderId, status: 'CANCELLED' } });
+    await tx.orderStatusEvent.create({ data: { orderId, fromStatus: 'PENDING_PAYMENT', status: 'CANCELLED', actorId, reason } });
     return true;
   }
 
@@ -227,12 +257,13 @@ export class OrdersService {
   async expireOverdue(): Promise<number> {
     const overdue = await this.prisma.order.findMany({
       where: { status: 'PENDING_PAYMENT', expiresAt: { lt: this.now() } },
-      select: { id: true },
+      select: { id: true, expiresAt: true },
       take: 100,
     });
     let cancelled = 0;
-    for (const { id } of overdue) {
-      if (await this.prisma.$transaction((tx) => this.cancelAndRestock(tx, id))) cancelled += 1;
+    for (const { id, expiresAt } of overdue) {
+      const force = this.now().getTime() - expiresAt.getTime() > PENDING_PAYMENT_GRACE_MS;
+      if (await this.prisma.$transaction((tx) => this.cancelAndRestock(tx, id, { reason: 'EXPIRED', force }))) cancelled += 1;
     }
     return cancelled;
   }
@@ -240,9 +271,9 @@ export class OrdersService {
 
 const orderInclude = {
   items: true,
-  events: { orderBy: { createdAt: 'asc' } },
-  payments: { where: { status: 'SUCCEEDED' } },
-} as const;
+  events: { orderBy: { createdAt: 'asc' as const } },
+  payments: { where: { status: { in: ['SUCCEEDED', 'PENDING', 'REFUNDED'] as PaymentStatus[] } } },
+} satisfies Prisma.OrderInclude;
 
 type OrderRow = {
   id: string;
@@ -263,12 +294,13 @@ type OrderRow = {
     unitPrice: number;
     lineTotal: number;
   }[];
-  events: { status: OrderStatus; createdAt: Date }[];
-  payments: { method: string; cardLast4: string | null }[];
+  events: { status: OrderStatus; reason?: CancelReason | null; createdAt: Date }[];
+  payments: { status: string; method: string; cardLast4: string | null }[];
 };
 
 function toView(o: OrderRow): OrderView {
-  const payment = o.payments[0];
+  const payment = o.payments.find((p) => p.status === 'SUCCEEDED');
+  const has = (status: string) => o.payments.some((p) => p.status === status);
   return {
     id: o.id,
     code: o.code,
@@ -289,11 +321,17 @@ function toView(o: OrderRow): OrderView {
       unitPrice: i.unitPrice,
       lineTotal: i.lineTotal,
     })),
-    timeline: o.events.map((e) => ({ status: e.status, at: e.createdAt.toISOString() })),
+    timeline: o.events.map((e) => ({ status: e.status, at: e.createdAt.toISOString(), ...(e.reason ? { reason: e.reason } : {}) })),
     payment: payment
       ? { method: payment.method as 'CARD' | 'WALLET', cardLast4: payment.cardLast4 }
       : null,
+    paymentState: has('PENDING') ? 'PROCESSING' : has('REFUNDED') ? 'REFUNDED' : null,
   };
+}
+
+/** Mọi transaction khóa sản phẩm theo cùng một thứ tự, nên hai đơn trùng món không chờ khóa chéo nhau (deadlock). */
+function sortedById(qty: Map<string, number>): [string, number][] {
+  return [...qty].sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
 function notFound(): AppException {

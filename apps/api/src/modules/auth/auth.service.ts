@@ -4,9 +4,10 @@ import { AppException } from '../../common/app-exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
+import { LoginThrottle } from './login-throttle';
 import { TokenService, type RoleName } from './token.service';
 
-const BCRYPT_COST = 12; // ADR-006
+export const BCRYPT_COST = 12; // ADR-006
 
 export interface PublicUser {
   id: string;
@@ -21,14 +22,18 @@ export interface LoginResult {
   user: PublicUser;
 }
 
-/** Băm giả để so sánh khi email không tồn tại, giữ thời gian phản hồi gần nhau (AC-10.2). */
-const DUMMY_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEeO5y1sK5q4Z2h1v3Yv8m1m0u3nQ6n4d0yaaaaaaaa';
+/**
+ * Băm của một chuỗi ngẫu nhiên đã bỏ đi, để so sánh khi email không tồn tại, giữ thời gian phản hồi như nhau (AC-10.2).
+ * Phải là hash hợp lệ cùng BCRYPT_COST: hash sai độ dài thì bcryptjs trả về ngay và làm lộ email nào có tài khoản.
+ */
+export const DUMMY_HASH = '$2b$12$NVeQLjg7uMtWU46PltmC5.nRBTh9A8.LpnIPX7xepUzBLgb0y5y2O';
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly tokens: TokenService,
+    private readonly throttle: LoginThrottle,
   ) {}
 
   /** FR-09 */
@@ -48,13 +53,16 @@ export class AuthService {
     }
   }
 
-  /** FR-10 */
-  async login(dto: LoginDto): Promise<LoginResult> {
-    const user = await this.prisma.user.findUnique({ where: { email: dto.email.trim().toLowerCase() } });
+  /** FR-10, NFR-08 */
+  async login(dto: LoginDto, ip: string): Promise<LoginResult> {
+    const email = dto.email.trim().toLowerCase();
+    this.throttle.start(ip, email);
+    const user = await this.prisma.user.findUnique({ where: { email } });
     const ok = await compare(dto.password, user?.passwordHash ?? DUMMY_HASH);
     if (!user || !ok) {
       throw new AppException('INVALID_CREDENTIALS', 'Email hoặc mật khẩu không đúng', HttpStatus.UNAUTHORIZED);
     }
+    this.throttle.succeeded(email);
     return {
       accessToken: this.tokens.sign({ sub: user.id, role: user.role }),
       expiresIn: this.tokens.expiresIn,

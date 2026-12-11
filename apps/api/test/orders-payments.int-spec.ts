@@ -4,7 +4,7 @@ import request from 'supertest';
 import { TEST_CARDS } from '@brewlite/shared';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
-import { MockGateway, PAYMENT_GATEWAY } from '../src/modules/payments/mock-gateway';
+import { GATEWAY_CLOCK, MockGateway, PAYMENT_GATEWAY } from '../src/modules/payments/mock-gateway';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 /**
@@ -27,15 +27,15 @@ describe('Orders + Payments + PostgreSQL (INT – FR-04..FR-06)', () => {
   const auth = () => ({ Authorization: `Bearer ${token}` });
 
   beforeAll(async () => {
-    gateway = new MockGateway(() => clock);
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(PAYMENT_GATEWAY)
-      .useValue(gateway)
+      .overrideProvider(GATEWAY_CLOCK)
+      .useValue(() => clock)
       .compile();
     app = moduleRef.createNestApplication({ logger: false });
     configureApp(app);
     await app.init();
     prisma = app.get(PrismaService);
+    gateway = app.get(PAYMENT_GATEWAY);
 
     const email = `int-${Date.now()}@brewlite.test`;
     await request(server()).post('/api/v1/auth/register').send({ email, password: 'matkhau123', fullName: 'Khach Int' }).expect(201);
