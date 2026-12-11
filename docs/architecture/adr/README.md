@@ -13,3 +13,4 @@ Mỗi quyết định kiến trúc quan trọng được ghi thành một ADR ng
 | [007](007-order-status-polling.md) | Cập nhật trạng thái đơn bằng polling 3 giây | Chấp nhận | 2026-11-02 |
 | [008](008-logging-health-config.md) | Log JSON, health check, cấu hình kiểm tra khi khởi động | Chấp nhận | 2026-11-02 |
 | [009](009-deployment-vercel-render.md) | Triển khai Vercel + Render + GHCR | Chấp nhận | 2026-11-02 |
+| [010](010-supabase-postgres.md) | Lưu dữ liệu trên Supabase PostgreSQL (thay phần DB của ADR-009) | Chấp nhận | 2026-12-11 |

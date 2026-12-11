@@ -19,7 +19,7 @@ state "Order" as O {
   CANCELLED --> [*]
   note right of PAID
     Không hủy được sau khi PAID
-    (không hoàn tiền – BR-12).
+    (không hoàn tiền – BR-12, trừ BR-19).
     Chuyển sai luồng → 409 INVALID_TRANSITION.
   end note
 }
@@ -31,7 +31,10 @@ state "Payment (một lần thử)" as P {
   state "FAILED" as P_FAIL
   P_PENDING --> P_OK : Payment Service trả SUCCEEDED
   P_PENDING --> P_FAIL : Payment Service trả FAILED
-  P_PENDING --> P_PENDING : Timeout 10 s\n(gửi lại cùng Idempotency-Key)
+  P_PENDING --> P_PENDING : Timeout 10 s / lỗi mạng\n(đối soát mỗi 15 s hỏi lại cổng)
+  state "REFUNDED" as P_REFUND
+  P_PENDING --> P_REFUND : Tiền về sau khi đơn đã hủy\n(tự hoàn tiền – BR-19)
+  P_REFUND --> [*]
   P_OK --> [*]
   P_FAIL --> [*]
 }

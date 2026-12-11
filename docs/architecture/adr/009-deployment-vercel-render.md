@@ -1,6 +1,6 @@
 # ADR-009: Triển khai Vercel + Render + GHCR
 
-- **Trạng thái:** Chấp nhận
+- **Trạng thái:** Chấp nhận; phần PostgreSQL được thay bởi [ADR-010](010-supabase-postgres.md)
 - **Ngày:** 2026-11-02
 - **Liên quan:** C7, C9, NFR-07, NFR-14, NFR-17, R1, R8, Deployment-01
 

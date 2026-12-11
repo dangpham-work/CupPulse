@@ -132,7 +132,7 @@ apps/api/
 
 | Khía cạnh | Thiết kế |
 |---|---|
-| DBMS | PostgreSQL 16 (local: container `postgres:16`; production: Render PostgreSQL) |
+| DBMS | PostgreSQL 16 (local: container `postgres:16`; production: Supabase PostgreSQL, ADR-010) |
 | ORM, migration | **Prisma** (ADR-004). Migration SQL trong `apps/api/prisma/migrations`, được review qua PR |
 | Local | `prisma migrate dev` sinh migration; `prisma db seed` nạp dữ liệu mẫu |
 | Production | `prisma migrate deploy` chạy **khi container khởi động**, trước khi nhận request. DB không public nên CI không chạy migration trực tiếp được (xem Deployment-01) |
@@ -222,5 +222,5 @@ Biến môi trường:
 | API – OrdersModule | FR-04, FR-12, FR-13, NFR-13 | Sequence-01 giai đoạn 1, State-01 | Render Web Service |
 | API – PaymentsModule | FR-05, FR-06 | Sequence-01 giai đoạn 2 | Render Web Service |
 | Payment Service mô phỏng | FR-05, FR-06 | Lifeline Payment Service | Render Web Service (cùng container) |
-| Database | NFR-13, BR-07, BR-10, BR-11 | Class-01 | Render PostgreSQL |
+| Database | NFR-13, BR-07, BR-10, BR-11 | Class-01 | Supabase PostgreSQL |
 | HealthModule | NFR-14 | — | Render health check, smoke test |

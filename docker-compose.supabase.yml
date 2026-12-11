@@ -1,0 +1,14 @@
+# Chạy API + web ở local nhưng lưu dữ liệu trên Supabase (docs/deployment.md mục 3.1).
+#   docker compose -f docker-compose.yml -f docker-compose.supabase.yml up --build api web
+# Có docker-compose.override.yml thì thêm `-f docker-compose.override.yml` vào giữa (dùng -f là compose không tự đọc file này).
+services:
+  api:
+    environment:
+      DATABASE_URL: ${SUPABASE_DATABASE_URL:?Thiếu SUPABASE_DATABASE_URL trong .env}
+      # Dữ liệu thật: không dùng secret dev nằm công khai trong repo.
+      JWT_SECRET: ${JWT_SECRET:?Thiếu JWT_SECRET trong .env}
+      # Seed ghi đè giá và tồn kho về giá trị mẫu: chỉ bật ở lần chạy đầu, khi DB còn trống
+      # (thêm SUPABASE_SEED=true trước lệnh docker compose).
+      SEED_ON_START: ${SUPABASE_SEED:-false}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:?Thiếu SEED_DEMO_PASSWORD trong .env}
+    depends_on: !reset []

@@ -4,7 +4,7 @@ Sơ đồ: [`diagrams/deployment.puml`](diagrams/deployment.puml) · [`diagrams/
 
 ![Deployment-01](diagrams/deployment.svg)
 
-Nền tảng thực tế nhóm dùng: **Vercel** cho Next.js, **Render** cho NestJS API và PostgreSQL, **GitHub** cho mã nguồn, CI/CD và container registry (GHCR).
+Nền tảng thực tế nhóm dùng: **Vercel** cho Next.js, **Render** cho NestJS API, **Supabase** cho PostgreSQL, **GitHub** cho mã nguồn, CI/CD và container registry (GHCR).
 
 ## 1. Ranh giới môi trường
 
@@ -12,7 +12,7 @@ Nền tảng thực tế nhóm dùng: **Vercel** cho Next.js, **Render** cho Nes
 |---|---|---|---|
 | **Local** | Docker Engine trên máy lập trình viên, `docker compose up` | Phát triển, chạy thử toàn bộ | DB container `postgres:16`, volume `pgdata`, seed mẫu |
 | **CI** | GitHub Actions runner `ubuntu-latest` | Lint, test, build, đóng gói image, deploy, smoke test | DB service tạm `postgres:16` cho integration test, xóa sau mỗi lần chạy |
-| **Production** | Vercel + Render (region Singapore) | Phục vụ người dùng và nghiệm thu | Render PostgreSQL, persistent disk, backup hằng ngày |
+| **Production** | Vercel + Render + Supabase (region Singapore) | Phục vụ người dùng và nghiệm thu | Supabase PostgreSQL ([ADR-010](adr/010-supabase-postgres.md)) |
 
 Không có kết nối từ Local hoặc CI vào DB production. CI chỉ tác động lên production qua **deploy hook** và **Vercel CLI**, đều xác thực bằng secret.
 
@@ -28,9 +28,9 @@ Tiêu chí nghiệm thu Task 3: *mỗi container/dịch vụ trong deployment di
 | Render Web Service `brewlite-api` | API | `apps/api/`, `apps/api/Dockerfile` |
 | Artifact image `brewlite-api:<sha>` | API + PaymentMockModule | Build từ `apps/api/Dockerfile` trong `.github/workflows/cd.yml` |
 | Start: `prisma migrate deploy && node dist/main.js` | PrismaModule, migration | `apps/api/prisma/migrations/`, `apps/api/docker-entrypoint.sh` |
-| Self-call "Payment Service mô phỏng" | Payment Service (C4-02), PaymentMockModule (C4-03) | `apps/api/src/modules/payment-mock/` |
+| Payment Service mô phỏng (trong API) | Payment Service (C4-02), PaymentMockModule (C4-03) | `apps/api/src/modules/payments/mock-gateway.ts` |
 | Health check `GET /health` | HealthModule | `apps/api/src/modules/health/` |
-| Render PostgreSQL `brewlite-db` | Database | `apps/api/prisma/schema.prisma` |
+| Supabase PostgreSQL | Database | `apps/api/prisma/schema.prisma` |
 | GitHub Actions – `ci.yml` | (quy trình) | `.github/workflows/ci.yml` |
 | GitHub Actions – `cd.yml` | (quy trình) | `.github/workflows/cd.yml` |
 | GHCR `ghcr.io/dangpham-work/brewlite-api` | (registry của API) | Tag do `cd.yml` gán |
@@ -43,8 +43,8 @@ Tiêu chí nghiệm thu Task 3: *mỗi container/dịch vụ trong deployment di
 | Trình duyệt → Vercel | HTTPS 443 | TLS do Vercel cấp tự động; HTTP chuyển hướng HTTPS (NFR-07) |
 | Trình duyệt → Render API | HTTPS 443 | `https://brewlite-api.onrender.com/api/v1`, CORS chỉ cho domain Vercel |
 | Render edge → container API | HTTP nội bộ, `PORT=10000` | TLS kết thúc tại Render |
-| API → Render PostgreSQL | TCP 5432, mạng nội bộ Render, TLS | Dùng *Internal Database URL*; **external access tắt** nên DB không có địa chỉ public |
-| API → Payment Service mô phỏng | HTTP tới chính service (`PAYMENT_GATEWAY_URL`) | Timeout 10 giây, header `Idempotency-Key` |
+| API → Supabase PostgreSQL | TCP 5432 (Session pooler), TLS | Network Restrictions chỉ cho IP của API; RLS bật, Data API tắt |
+| API → Payment Service mô phỏng | Gọi trong tiến trình (`PaymentGateway`) | Timeout 10 giây; `ref` = Payment.id là khóa idempotent phía cổng (ADR-005) |
 | GitHub Actions → GHCR | HTTPS, `GITHUB_TOKEN` | `docker push` |
 | Render → GHCR | HTTPS, registry credential (PAT chỉ quyền `read:packages`) | Kéo image theo tag SHA |
 | GitHub Actions → Render | HTTPS, deploy hook URL (secret) | `POST …?imgURL=ghcr.io/…:<sha>` |
@@ -56,7 +56,7 @@ Tiêu chí nghiệm thu Task 3: *mỗi container/dịch vụ trong deployment di
 | Nơi lưu | Biến | Ai đọc |
 |---|---|---|
 | GitHub Secrets | `RENDER_DEPLOY_HOOK_URL`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | Workflow `cd.yml` |
-| Render Environment (secret) | `DATABASE_URL` (internal), `JWT_SECRET`, `CORS_ORIGIN`, `PAYMENT_GATEWAY_URL`, `PAYMENT_MOCK_ENABLED`, `NODE_ENV=production`, `LOG_LEVEL` | Container API |
+| Render Environment (secret) | `DATABASE_URL` (Supabase Session pooler), `JWT_SECRET`, `CORS_ORIGIN`, `NODE_ENV=production`, `LOG_LEVEL` | Container API |
 | Vercel Environment | `NEXT_PUBLIC_API_URL` | Build Next.js |
 | `.env` (local, **không commit**) | Như `.env.example` | Docker Compose |
 
@@ -71,7 +71,7 @@ Secret không nằm trong repo hay image. Log CI che secret (GitHub tự che gi�
 | Migration | Chạy `prisma migrate deploy` khi container khởi động; migration lỗi thì container không lên, health check fail, bản cũ tiếp tục phục vụ |
 | Rollback API | Gọi lại deploy hook với `imgURL` của **SHA trước đó** (image vẫn còn trên GHCR), hoặc "Rollback" trong Render dashboard |
 | Rollback Web | `vercel rollback` hoặc promote bản deploy trước trong Vercel dashboard |
-| Backup DB | Render PostgreSQL backup hằng ngày (gói trả phí); gói free: `pg_dump` thủ công trước mỗi migration lớn |
+| Backup DB | `pg_dump` thủ công trước mỗi migration lớn; kiểm tra chính sách backup của gói Supabase đang dùng |
 
 Quy trình chi tiết sẽ nằm ở `docs/deployment.md` (Task 5).
 
@@ -80,6 +80,5 @@ Quy trình chi tiết sẽ nằm ở `docs/deployment.md` (Task 5).
 | Giới hạn | Ảnh hưởng | Cách xử lý |
 |---|---|---|
 | Render free web service ngủ sau 15 phút | Lần gọi đầu chậm 30–60 giây | Smoke test có retry; "đánh thức" trước buổi chấm/demo (R8) |
-| Render PostgreSQL free hết hạn sau 30 ngày | Mất DB nếu không nâng cấp (R1) | Trước khi hết hạn: nâng lên gói Basic (~6 USD/tháng) hoặc tạo DB mới + `migrate deploy` + seed; ghi ngày tạo DB trong `docs/deployment.md` |
 | Vercel Hobby chỉ dùng phi thương mại | Phù hợp đồ án | — |
 | GHCR package private cần credential | Render phải có registry credential | Tạo PAT `read:packages`, lưu trong Render |
