@@ -14,6 +14,8 @@ const envSchema = z
       .transform((value) => value.split(',').map((origin) => origin.trim()).filter(Boolean)),
     // JWT (ADR-006): bắt buộc khi production; môi trường khác dùng giá trị dev cố định.
     JWT_SECRET: z.string().min(32, 'JWT_SECRET phải dài ít nhất 32 ký tự').optional(),
+    // Số reverse proxy đứng trước API. Để sai thì giới hạn đăng nhập tính nhầm IP (docs/deployment.md mục 4).
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
     JWT_EXPIRES_IN: z.coerce.number().int().positive().default(3600),
   })
   .superRefine((value, ctx) => {

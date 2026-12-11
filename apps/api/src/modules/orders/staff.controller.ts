@@ -2,8 +2,8 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query, UseGuards } 
 import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString } from 'class-validator';
 import type { OrderStatus, OrderView } from '@brewlite/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { Roles } from '../auth/roles.decorator';
+import { JwtAuthGuard, type AuthUser } from '../auth/jwt-auth.guard';
+import { CurrentUser, Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { OrdersService } from './orders.service';
 
@@ -42,7 +42,11 @@ export class StaffOrdersController {
   }
 
   @Patch(':id/status')
-  update(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: UpdateStatusDto): Promise<OrderView> {
-    return this.orders.advance(id, dto.status);
+  update(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: UpdateStatusDto,
+  ): Promise<OrderView> {
+    return this.orders.advance(user.id, id, dto.status);
   }
 }

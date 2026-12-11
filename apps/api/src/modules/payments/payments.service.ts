@@ -126,7 +126,7 @@ export class PaymentsService {
     const order = await this.prisma.order.findUniqueOrThrow({ where: { id: owned.id } });
     this.assertNotPaid(order.status);
     if (order.status !== 'PENDING_PAYMENT' || order.expiresAt.getTime() <= Date.now()) {
-      if (order.status === 'PENDING_PAYMENT') await this.prisma.$transaction((tx) => this.orders.cancelAndRestock(tx, order.id));
+      if (order.status === 'PENDING_PAYMENT') await this.prisma.$transaction((tx) => this.orders.cancelAndRestock(tx, order.id, { reason: 'EXPIRED' }));
       throw notPayable();
     }
 
@@ -269,12 +269,12 @@ export class PaymentsService {
           await tx.payment.update({ where: { id: paymentId }, data: { status: 'PENDING' } });
           return null;
         }
-        await tx.orderStatusEvent.create({ data: { orderId, status: 'PAID' } });
+        await tx.orderStatusEvent.create({ data: { orderId, fromStatus: 'PENDING_PAYMENT', status: 'PAID' } });
         return this.fromPayment(paymentId, 'SUCCEEDED', null);
       }
       // BR-09: lỗi của cổng (GATEWAY_ERROR) không tính vào số lần thất bại của khách.
       const failed = await tx.payment.count({ where: { orderId, status: 'FAILED', failReason: { not: 'GATEWAY_ERROR' } } });
-      if (failed >= MAX_FAILED_ATTEMPTS) await this.orders.cancelAndRestock(tx, orderId);
+      if (failed >= MAX_FAILED_ATTEMPTS) await this.orders.cancelAndRestock(tx, orderId, { reason: 'PAYMENT_FAILED' });
       return this.fromPayment(paymentId, 'FAILED', outcome.reason);
     });
     return result ?? this.refund(paymentId);

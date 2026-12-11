@@ -30,7 +30,7 @@ function setupApiDocs(app: INestApplication): void {
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
   const app = await NestFactory.create(AppModule);
-  configureApp(app, env.CORS_ORIGIN);
+  configureApp(app, env.CORS_ORIGIN, env.TRUST_PROXY_HOPS);
   setupApiDocs(app);
   app.enableShutdownHooks();
   await app.listen(env.PORT, '0.0.0.0');
