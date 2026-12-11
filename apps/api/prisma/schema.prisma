@@ -1,5 +1,6 @@
 // BrewLite – schema PostgreSQL (Prisma). Sprint 1: catalog (Class-01: Category, Product, ProductSize, Topping).
 // Quy tắc migration: expand → contract (ADR-004).
+// Bảng mới phải có `ENABLE ROW LEVEL SECURITY` trong migration: Supabase mở Data API cho schema public (ADR-010, INT-T18).
 
 generator client {
   provider      = "prisma-client-js"
@@ -104,6 +105,7 @@ enum PaymentStatus {
   PENDING
   SUCCEEDED
   FAILED
+  REFUNDED // tiền về sau khi đơn đã hủy, đã hoàn lại (BR-19)
 }
 
 model User {
@@ -193,7 +195,8 @@ model Payment {
   createdAt  DateTime      @default(now()) @map("created_at")
 
   @@index([orderId])
-  // BR-10: tối đa 1 payment SUCCEEDED cho mỗi đơn (partial unique index trong migration SQL).
+  @@index([status, createdAt])
+  // BR-10: tối đa 1 payment SUCCEEDED và 1 payment PENDING cho mỗi đơn (partial unique index trong migration SQL).
   @@map("payments")
 }
 
@@ -205,8 +208,22 @@ model IdempotencyKey {
   requestHash  String   @map("request_hash")
   statusCode   Int?     @map("status_code") // null = đang xử lý
   responseBody Json?    @map("response_body")
+  paymentId    String?  @map("payment_id") @db.Uuid // có giá trị = đã (hoặc sắp) gọi cổng, không được xóa khóa
   createdAt    DateTime @default(now()) @map("created_at")
 
   @@id([userId, key])
   @@map("idempotency_keys")
+}
+
+/// Sổ giao dịch của cổng thanh toán mô phỏng (ADR-005). Chỉ MockGateway đọc/ghi; không lưu số thẻ (BR-18).
+model MockCharge {
+  ref        String        @id @db.Uuid // = Payment.id
+  amount     Int
+  result     PaymentStatus // SUCCEEDED hoặc FAILED, có hiệu lực từ settleAt
+  failReason String?       @map("fail_reason")
+  settleAt   DateTime      @map("settle_at")
+  refundedAt DateTime?     @map("refunded_at")
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  @@map("mock_charges")
 }

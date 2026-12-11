@@ -48,6 +48,8 @@ export interface OrderView {
   items: OrderItemView[];
   timeline: { status: OrderStatus; at: string }[];
   payment: { method: PaymentMethod; cardLast4: string | null } | null;
+  /** PROCESSING: có giao dịch đang chờ cổng trả kết quả. REFUNDED: tiền về sau khi đơn hủy và đã hoàn (BR-19). */
+  paymentState: 'PROCESSING' | 'REFUNDED' | null;
 }
 
 export interface OrderListItem {
