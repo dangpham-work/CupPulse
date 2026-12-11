@@ -76,6 +76,54 @@ describe('OrderDetailView (FR-07)', () => {
     expect(await screen.findByText('Không tìm thấy đơn hàng.')).toBeInTheDocument();
   });
 
+  it('khách hủy đơn chưa thanh toán sau khi xác nhận, màn hình hiện lý do hủy (AC-13.1)', async () => {
+    const unpaid = { status: 'PENDING_PAYMENT', payment: null, paymentState: null };
+    const cancelled = order({ ...unpaid, status: 'CANCELLED', timeline: [{ status: 'CANCELLED', at: '2026-11-14T03:02:00.000Z', reason: 'CUSTOMER' }] });
+    let done = false;
+    const fetchMock = vi.fn((url: string, init: RequestInit = {}) => {
+      if (init.method === 'POST' && url.endsWith(`/orders/${ID}/cancel`)) done = true;
+      return json(done ? cancelled : order(unpaid));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', confirm);
+    const user = userEvent.setup();
+    mount(<OrderDetailView id={ID} pollMs={60_000} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Hủy đơn' }));
+    expect(done).toBe(false); // bấm nhầm thì không hủy
+    await user.click(screen.getByRole('button', { name: 'Hủy đơn' }));
+
+    expect(await screen.findByText('Bạn đã hủy đơn này.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Hủy đơn' })).not.toBeInTheDocument();
+  });
+
+  it('hủy không được (vừa trả tiền ở tab khác) thì báo lý do và tải lại trạng thái (AC-13.2)', async () => {
+    let tried = false;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit = {}) => {
+      if (init.method === 'POST') {
+        tried = true;
+        return json({ statusCode: 409, code: 'ORDER_NOT_CANCELLABLE', message: 'Đơn đã thanh toán hoặc đã kết thúc nên không hủy được' }, 409);
+      }
+      return json(tried ? order() : order({ status: 'PENDING_PAYMENT', payment: null }));
+    }));
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    const user = userEvent.setup();
+    mount(<OrderDetailView id={ID} pollMs={60_000} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Hủy đơn' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('không hủy được');
+    await waitFor(() => expect(screen.getByTestId('order-status')).toHaveTextContent('Đã thanh toán'));
+  });
+
+  it('đơn tự hủy vì hết giờ giữ món: nói rõ lý do (BR-08)', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => json(order({ status: 'CANCELLED', payment: null, timeline: [{ status: 'CANCELLED', at: '2026-11-14T03:15:00.000Z', reason: 'EXPIRED' }] }))));
+    mount(<OrderDetailView id={ID} pollMs={50} />);
+
+    expect(await screen.findByText(/hết 15 phút giữ món/)).toBeInTheDocument();
+  });
+
   it('đang chờ cổng thanh toán: báo đang xử lý, không có nút trả tiền lần nữa', async () => {
     vi.stubGlobal('fetch', vi.fn(() => json(order({ status: 'PENDING_PAYMENT', payment: null, paymentState: 'PROCESSING' }))));
     mount(<OrderDetailView id={ID} pollMs={50} />);

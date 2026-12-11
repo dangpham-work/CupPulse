@@ -8,6 +8,15 @@ import { useAuth } from './AuthProvider';
 import { TextField } from './TextField';
 import { safeReturnUrl, validateLogin, type FieldErrors } from './validate';
 
+function loginErrorMessage(error: unknown): string {
+  if (error instanceof ApiRequestError && error.code === 'INVALID_CREDENTIALS') return error.message;
+  if (error instanceof ApiRequestError && error.code === 'TOO_MANY_ATTEMPTS') {
+    const minutes = Math.max(1, Math.ceil(Number(error.details?.retryAfterSeconds ?? 60) / 60));
+    return `Bạn đã thử đăng nhập quá nhiều lần. Vui lòng thử lại sau ${minutes} phút.`;
+  }
+  return 'Không đăng nhập được. Vui lòng thử lại.';
+}
+
 /** Màn đăng nhập (FR-10). returnUrl giữ nguyên để quay lại trang thanh toán (AC-04.1). */
 export function LoginView() {
   const auth = useAuth();
@@ -31,11 +40,7 @@ export function LoginView() {
       await auth.login({ email: email.trim(), password });
       router.replace(returnUrl);
     } catch (error) {
-      setFormError(
-        error instanceof ApiRequestError && error.code === 'INVALID_CREDENTIALS'
-          ? error.message
-          : 'Không đăng nhập được. Vui lòng thử lại.',
-      );
+      setFormError(loginErrorMessage(error));
     } finally {
       setBusy(false);
     }

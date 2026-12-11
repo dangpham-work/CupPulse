@@ -1,18 +1,19 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { formatVnd, type OrderView } from '@brewlite/shared';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { ApiRequestError } from '@/lib/api';
-import { formatTime, isFinal, STATUS_LABEL } from './labels';
+import { CANCEL_REASON, formatTime, isFinal, STATUS_LABEL } from './labels';
 
 /** Xác nhận và theo dõi đơn (FR-07). Polling mỗi 3 s (ADR-007), dừng khi COMPLETED/CANCELLED; react-query tự tạm dừng khi tab ẩn. */
 export function OrderDetailView({ id, pollMs = 3000 }: { id: string; pollMs?: number }) {
   const auth = useAuth();
   const router = useRouter();
+  const qc = useQueryClient();
 
   useEffect(() => {
     if (auth.ready && !auth.user) router.replace(`/login?returnUrl=${encodeURIComponent(`/orders/${id}`)}`);
@@ -25,6 +26,12 @@ export function OrderDetailView({ id, pollMs = 3000 }: { id: string; pollMs?: nu
     refetchInterval: (q) => (isFinal(q.state.data?.status) && q.state.data?.paymentState !== 'PROCESSING' ? false : pollMs),
   });
 
+  // FR-13: server mới là nơi quyết định có hủy được không; sau đó luôn tải lại trạng thái thật.
+  const cancel = useMutation({
+    mutationFn: () => auth.request<OrderView>(`/orders/${id}/cancel`, { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['order', id] }),
+  });
+
   if (!auth.ready || isPending) {
     if (error instanceof ApiRequestError && error.status === 404) return <NotFound />;
     if (!auth.ready || !error) return <div aria-busy="true" aria-label="Đang tải đơn" className="mx-auto h-64 max-w-xl animate-pulse rounded-2xl bg-line" />;
@@ -33,6 +40,8 @@ export function OrderDetailView({ id, pollMs = 3000 }: { id: string; pollMs?: nu
   if (!data) {
     return <p role="alert" className="text-center text-muted">Không tải được đơn hàng. Vui lòng thử lại.</p>;
   }
+
+  const cancelReason = data.status === 'CANCELLED' ? data.timeline.find((e) => e.reason)?.reason : undefined;
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-4">
@@ -43,6 +52,12 @@ export function OrderDetailView({ id, pollMs = 3000 }: { id: string; pollMs?: nu
         <p data-testid="order-status" className="mt-2 inline-block rounded-full bg-tint px-3 py-1 text-sm font-semibold text-brand">
           {STATUS_LABEL[data.status]}
         </p>
+        {cancelReason && <p className="mt-3 text-sm text-muted">{CANCEL_REASON[cancelReason]}</p>}
+        {cancel.isError && (
+          <p role="alert" className="mt-4 rounded-[10px] bg-[#fdecea] px-3.5 py-2.5 text-sm font-medium text-[#8a1c10]">
+            {cancel.error instanceof ApiRequestError ? cancel.error.message : 'Không hủy được đơn. Vui lòng thử lại.'}
+          </p>
+        )}
         {data.paymentState === 'PROCESSING' && (
           <p role="status" className="mt-4 rounded-[10px] bg-tint px-3.5 py-2.5 text-sm font-medium text-brand">Đang xử lý thanh toán…</p>
         )}
@@ -52,10 +67,18 @@ export function OrderDetailView({ id, pollMs = 3000 }: { id: string; pollMs?: nu
           </p>
         )}
         {data.status === 'PENDING_PAYMENT' && data.paymentState !== 'PROCESSING' && (
-          <div className="mt-4">
+          <div className="mt-4 flex flex-wrap justify-center gap-3">
             <Link href={`/checkout?orderId=${data.id}`} className="inline-flex min-h-11 items-center rounded-[10px] bg-brand px-6 text-sm font-semibold text-white">
               Thanh toán ngay
             </Link>
+            <button
+              type="button"
+              disabled={cancel.isPending}
+              onClick={() => window.confirm(`Hủy đơn ${data.code}?`) && cancel.mutate()}
+              className="min-h-11 rounded-[10px] border border-line bg-white px-6 text-sm font-semibold text-ink disabled:opacity-60"
+            >
+              Hủy đơn
+            </button>
           </div>
         )}
       </div>

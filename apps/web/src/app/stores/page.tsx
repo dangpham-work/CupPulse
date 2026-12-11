@@ -41,7 +41,7 @@ const FAQ = [
   },
   {
     q: 'Tôi đổi ý thì làm sao?',
-    a: 'Nếu chưa thanh toán, bạn chỉ cần bỏ qua đơn: sau 15 phút đơn tự hủy. Đơn đã thanh toán đã được chuyển cho quầy pha chế, vui lòng liên hệ nhân viên tại quầy.',
+    a: 'Nếu chưa thanh toán, bạn mở đơn trong “Đơn hàng của tôi” và bấm “Hủy đơn”, hoặc bỏ qua: sau 15 phút đơn tự hủy. Đơn đã thanh toán đã được chuyển cho quầy pha chế, vui lòng liên hệ nhân viên tại quầy.',
   },
   {
     q: 'Brew House có lưu số thẻ của tôi không?',

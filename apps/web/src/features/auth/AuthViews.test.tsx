@@ -72,6 +72,18 @@ describe('LoginView (FR-10)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Email hoặc mật khẩu không đúng');
     expect(replace).not.toHaveBeenCalled();
   });
+
+  it('429 TOO_MANY_ATTEMPTS: nói rõ phải chờ bao lâu (NFR-08)', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => json({ statusCode: 429, code: 'TOO_MANY_ATTEMPTS', message: 'x', details: { retryAfterSeconds: 840 } }, 429)));
+    const user = userEvent.setup();
+    wrap(<LoginView />);
+
+    await user.type(screen.getByLabelText('Email'), 'a@b.co');
+    await user.type(screen.getByLabelText('Mật khẩu'), 'sai-mat-khau1');
+    await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('thử lại sau 14 phút');
+  });
 });
 
 describe('RegisterView (FR-09)', () => {
