@@ -44,7 +44,7 @@ Người dùng ── HTTPS ──▶ Vercel (web) ── HTTPS ──▶ Render
 
 1. [supabase.com](https://supabase.com) → **New project**. Region **Singapore**. Lưu mật khẩu database vào trình quản lý mật khẩu.
 2. **Connect → Session pooler** (cổng **5432**): sao chép chuỗi, điền mật khẩu và thêm tham số vào cuối:
-   `postgresql://postgres.<project-ref>:<mật khẩu>@<pooler-host>:5432/postgres?schema=public&sslmode=require&connection_limit=5`.
+   `postgresql://postgres.<project-ref>:<mật khẩu>@<pooler-host>:5432/postgres?schema=public&sslmode=require&connection_limit=5&connect_timeout=30`.
    Mật khẩu có ký tự đặc biệt (`@ : / ? #`) thì phải mã hóa URL. Không dùng cổng 6543.
 3. Đặt chuỗi này vào `SUPABASE_DATABASE_URL` trong `.env` (local) và `DATABASE_URL` trên Render. **Không** dán vào chat, issue hay commit.
 4. Tạo bảng: container API tự chạy `prisma migrate deploy` khi khởi động.

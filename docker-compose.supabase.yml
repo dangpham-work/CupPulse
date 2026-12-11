@@ -12,3 +12,5 @@ services:
       SEED_ON_START: ${SUPABASE_SEED:-false}
       SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:?Thiếu SEED_DEMO_PASSWORD trong .env}
     depends_on: !reset []
+    # DB ở xa: lúc khởi động gặp đúng lần rớt mạng thì migrate báo P1001 và container thoát, nên cho thử lại.
+    restart: on-failure:5
